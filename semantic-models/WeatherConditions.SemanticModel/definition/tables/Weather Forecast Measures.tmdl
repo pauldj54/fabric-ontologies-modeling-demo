@@ -1,0 +1,55 @@
+/// One daily forecast statistic for a station, observation type, and lead time.
+table 'Weather Forecast Measures'
+
+	column 'Forecast Measure ID'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: ForecastMeasureId
+
+	column 'Weather Station ID'
+		dataType: string
+		isHidden
+		summarizeBy: none
+		sourceColumn: WeatherStationId
+
+	column 'Observation Type ID'
+		dataType: string
+		isHidden
+		summarizeBy: none
+		sourceColumn: ObservationTypeId
+
+	column 'Valid Date'
+		dataType: dateTime
+		formatString: yyyy-MM-dd
+		summarizeBy: none
+		sourceColumn: ValidDate
+
+	column 'Run Date'
+		dataType: dateTime
+		formatString: yyyy-MM-dd
+		summarizeBy: none
+		sourceColumn: RunDate
+
+	column 'Lead Days'
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: LeadDays
+
+	column Statistic
+		dataType: string
+		summarizeBy: none
+		sourceColumn: Statistic
+
+	/// Forecast value in the unit of its observation type.
+	column 'Forecast Value'
+		dataType: double
+		summarizeBy: none
+		sourceColumn: ForecastValue
+
+	partition 'Weather Forecast Measures' = entity
+		mode: directLake
+		source
+			entityName: weather_forecast_measures
+			schemaName: weather
+			expressionSource: 'WeatherConditions Lakehouse'

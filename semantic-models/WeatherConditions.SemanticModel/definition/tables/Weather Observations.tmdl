@@ -1,0 +1,37 @@
+/// One hourly station observation for one observation type.
+table 'Weather Observations'
+
+	column 'Observation ID'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: ObservationId
+
+	column 'Weather Station ID'
+		dataType: string
+		isHidden
+		summarizeBy: none
+		sourceColumn: WeatherStationId
+
+	column 'Observation Type ID'
+		dataType: string
+		isHidden
+		summarizeBy: none
+		sourceColumn: ObservationTypeId
+
+	column 'Observation Timestamp'
+		dataType: dateTime
+		summarizeBy: none
+		sourceColumn: ObservationTimestamp
+
+	/// The unit depends on the observation type; do not aggregate across types.
+	column Value
+		dataType: double
+		summarizeBy: none
+		sourceColumn: Value
+
+	partition 'Weather Observations' = entity
+		mode: directLake
+		source
+			entityName: weather_observations
+			schemaName: weather
+			expressionSource: 'WeatherConditions Lakehouse'

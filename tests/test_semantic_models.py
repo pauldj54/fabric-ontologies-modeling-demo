@@ -20,6 +20,13 @@ MODEL_TABLES = {
             "AssetId", "PodId", "Type", "CommissioningDate", "Manufacturer",
             "LastInspectionDate",
         },
+        "Meter Registers": {"RegisterId", "MeterId", "Quantity", "Multiplier"},
+        "Meter Reading Types": {"ReadingTypeId", "Description", "Unit"},
+        "Reading Statuses": {"StatusId", "Description"},
+        "Meter Readings": {
+            "ReadingId", "RegisterId", "ReadingTypeId", "StatusId", "ReadingTimestamp",
+            "ValueKwh", "IntervalStart", "IntervalEnd",
+        },
     },
     "WeatherConditions": {
         "Weather Stations": {
@@ -30,6 +37,14 @@ MODEL_TABLES = {
             "ForecastId", "WeatherStationId", "ValidDate", "LeadDays", "RunDate",
             "ModelName", "ForecastMinC", "ObservedMinC",
         },
+        "Observation Types": {"ObservationTypeId", "Name", "Unit"},
+        "Weather Observations": {
+            "ObservationId", "WeatherStationId", "ObservationTypeId", "ObservationTimestamp", "Value",
+        },
+        "Weather Forecast Measures": {
+            "ForecastMeasureId", "WeatherStationId", "ObservationTypeId", "ValidDate", "RunDate",
+            "LeadDays", "Statistic", "ForecastValue",
+        },
     },
 }
 MODEL_MEASURES = {
@@ -37,6 +52,7 @@ MODEL_MEASURES = {
         "Installed Capacity (kVA)",
         "Transformers Older Than 40 Years",
         "Points of Delivery",
+        "Interval Energy (kWh)",
     },
     "WeatherConditions": {
         "Forecast Minimum (°C)",
@@ -49,9 +65,17 @@ MODEL_RELATIONSHIPS = {
         ("Transformers.'Substation ID'", "Substations.'Substation ID'"),
         ("'Points of Delivery'.'Transformer ID'", "Transformers.'Asset ID'"),
         ("Meters.'Delivery Point ID'", "'Points of Delivery'.'Delivery Point ID'"),
+        ("'Meter Registers'.'Meter ID'", "Meters.'Meter ID'"),
+        ("'Meter Readings'.'Register ID'", "'Meter Registers'.'Register ID'"),
+        ("'Meter Readings'.'Reading Type ID'", "'Meter Reading Types'.'Reading Type ID'"),
+        ("'Meter Readings'.'Status ID'", "'Reading Statuses'.'Status ID'"),
     ),
     "WeatherConditions": (
         ("'Weather Forecast'.'Weather Station ID'", "'Weather Stations'.'Weather Station ID'"),
+        ("'Weather Observations'.'Weather Station ID'", "'Weather Stations'.'Weather Station ID'"),
+        ("'Weather Observations'.'Observation Type ID'", "'Observation Types'.'Observation Type ID'"),
+        ("'Weather Forecast Measures'.'Weather Station ID'", "'Weather Stations'.'Weather Station ID'"),
+        ("'Weather Forecast Measures'.'Observation Type ID'", "'Observation Types'.'Observation Type ID'"),
     ),
 }
 
@@ -72,10 +96,18 @@ class SemanticModelDefinitionTests(unittest.TestCase):
                     content = path.read_text(encoding="utf-8")
                     self.assertIn(f"table {table_name if ' ' not in table_name else repr(table_name)}", content)
                     self.assertRegex(content, r"(?m)^\s*mode: directLake$")
-                    self.assertRegex(content, r"(?m)^\s*schemaName: dbo$")
+                    schema = "weather" if table_name in {
+                        "Observation Types", "Weather Observations", "Weather Forecast Measures"
+                    } else "dbo"
+                    self.assertRegex(content, rf"(?m)^\s*schemaName: {schema}$")
                     self.assertRegex(content, r"(?m)^\s*expressionSource:")
                     actual_columns = set(re.findall(r"(?m)^\s*sourceColumn: (\S+)\s*$", content))
                     self.assertEqual(actual_columns, expected_columns)
+
+    def test_weather_model_references_all_tables(self):
+        content = (self.model_path("WeatherConditions") / "model.tmdl").read_text(encoding="utf-8")
+        for table_name in MODEL_TABLES["WeatherConditions"]:
+            self.assertIn(f"ref table '{table_name}'", content)
 
     def test_models_include_required_measures_with_format_strings(self):
         for model_name, measures in MODEL_MEASURES.items():
@@ -120,6 +152,14 @@ class SemanticModelDefinitionTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn("COALESCE(", weather)
 
+    def test_interval_energy_excludes_snapshots_and_unusable_values(self):
+        readings = (
+            self.model_path("GridAssets") / "tables" / "Meter Readings.tmdl"
+        ).read_text(encoding="utf-8")
+        self.assertIn("measure 'Interval Energy (kWh)' = ```", readings)
+        self.assertIn('[Reading Type ID] = "INTERVAL"', readings)
+        self.assertIn('[Status ID] IN { "M", "E" }', readings)
+
     def test_relationships_use_the_expected_many_to_one_keys(self):
         for model_name, relationships in MODEL_RELATIONSHIPS.items():
             with self.subTest(model=model_name):
@@ -145,8 +185,8 @@ class SemanticModelDefinitionTests(unittest.TestCase):
             self.assertIn("IsParameterQueryRequired=true", all_tmdl)
         for eventhouse_table in ("transformer_load", "weather_observation"):
             self.assertNotRegex(all_tmdl, rf"(?m)^\s*entityName: {eventhouse_table}\s*$")
-        self.assertEqual(len(MODEL_TABLES["GridAssets"]), 4)
-        self.assertEqual(len(MODEL_TABLES["WeatherConditions"]), 2)
+        self.assertEqual(len(MODEL_TABLES["GridAssets"]), 8)
+        self.assertEqual(len(MODEL_TABLES["WeatherConditions"]), 5)
 
 
 if __name__ == "__main__":

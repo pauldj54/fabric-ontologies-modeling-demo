@@ -1,0 +1,19 @@
+/// Quality status of a meter reading.
+table 'Reading Statuses'
+
+	column 'Status ID'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: StatusId
+
+	column Description
+		dataType: string
+		summarizeBy: none
+		sourceColumn: Description
+
+	partition 'Reading Statuses' = entity
+		mode: directLake
+		source
+			entityName: reading_statuses
+			schemaName: dbo
+			expressionSource: 'GridAssets Lakehouse'

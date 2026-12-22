@@ -12,3 +12,23 @@ relationship 'Meters to Points of Delivery'
 	fromColumn: Meters.'Delivery Point ID'
 	toColumn: 'Points of Delivery'.'Delivery Point ID'
 	crossFilteringBehavior: oneDirection
+
+relationship 'Meter Registers to Meters'
+	fromColumn: 'Meter Registers'.'Meter ID'
+	toColumn: Meters.'Meter ID'
+	crossFilteringBehavior: oneDirection
+
+relationship 'Meter Readings to Registers'
+	fromColumn: 'Meter Readings'.'Register ID'
+	toColumn: 'Meter Registers'.'Register ID'
+	crossFilteringBehavior: oneDirection
+
+relationship 'Meter Readings to Types'
+	fromColumn: 'Meter Readings'.'Reading Type ID'
+	toColumn: 'Meter Reading Types'.'Reading Type ID'
+	crossFilteringBehavior: oneDirection
+
+relationship 'Meter Readings to Statuses'
+	fromColumn: 'Meter Readings'.'Status ID'
+	toColumn: 'Reading Statuses'.'Status ID'
+	crossFilteringBehavior: oneDirection

@@ -38,10 +38,17 @@ class GridImpactDataGeneratorTests(unittest.TestCase):
                 "transformers": 10,
                 "points_of_delivery": 1000,
                 "meters": 1000,
+                "meter_registers": 10,
+                "meter_reading_types": 2,
+                "reading_statuses": 4,
+                "meter_readings": 1760,
                 "weather_stations": 3,
                 "weather_forecast": 270,
                 "transformer_load": 28800,
                 "weather_observation": 2160,
+                "observation_types": 2,
+                "weather_observations": 1440,
+                "weather_forecast_measures": 252,
                 "weather_temperature": 2160,
             },
         )
@@ -100,6 +107,45 @@ class GridImpactDataGeneratorTests(unittest.TestCase):
         self.assertEqual(tr_007["RatedKva"], "400")
         self.assertEqual(tr_007["CommissioningDate"], "1981-06-15")
 
+    def test_meter_readings_cover_week_and_reconcile_valid_daily_snapshots(self):
+        meters = {row["AssetId"]: row for row in self.read_rows("meters")}
+        registers = {row["RegisterId"]: row for row in self.read_rows("meter_registers")}
+        types = {row["ReadingTypeId"] for row in self.read_rows("meter_reading_types")}
+        statuses = {row["StatusId"] for row in self.read_rows("reading_statuses")}
+        readings = self.read_rows("meter_readings")
+        self.assertEqual(len({row["ReadingId"] for row in readings}), 1760)
+        self.assertTrue(all(meters[row["MeterId"]]["Type"] == "smart" for row in registers.values()))
+        self.assertTrue(all(row["RegisterId"] in registers for row in readings))
+        self.assertTrue(all(row["ReadingTypeId"] in types and row["StatusId"] in statuses for row in readings))
+        self.assertEqual({row["StatusId"] for row in readings}, {"M", "E", "I", "N"})
+
+        for register in registers:
+            rows = [row for row in readings if row["RegisterId"] == register]
+            intervals = [row for row in rows if row["ReadingTypeId"] == "INTERVAL"]
+            snapshots = [row for row in rows if row["ReadingTypeId"] == "ACCUMULATION"]
+            self.assertEqual(len(intervals), 168)
+            self.assertEqual(len(snapshots), 8)
+            self.assertEqual(intervals[0]["IntervalStart"][:10],
+                             (DEFAULT_END_DATE - timedelta(days=6)).isoformat())
+            self.assertEqual(intervals[-1]["IntervalStart"][:10], DEFAULT_END_DATE.isoformat())
+            self.assertTrue(all(float(left["ValueKwh"]) < float(right["ValueKwh"])
+                                for left, right in zip(snapshots, snapshots[1:])))
+            self.assertTrue(all(bool(row["ValueKwh"]) == (row["StatusId"] in {"M", "E"}) for row in intervals))
+            for row in intervals:
+                start = datetime.fromisoformat(row["IntervalStart"].replace("Z", "+00:00"))
+                end = datetime.fromisoformat(row["IntervalEnd"].replace("Z", "+00:00"))
+                self.assertEqual(end - start, timedelta(hours=1))
+                self.assertEqual(row["ReadingTimestamp"], row["IntervalEnd"])
+            for start, end in zip(snapshots, snapshots[1:]):
+                daily = [row for row in intervals
+                         if start["ReadingTimestamp"] <= row["IntervalStart"] < end["ReadingTimestamp"]]
+                self.assertEqual(len(daily), 24)
+                if all(row["StatusId"] in {"M", "E"} for row in daily):
+                    self.assertAlmostEqual(
+                        float(end["ValueKwh"]) - float(start["ValueKwh"]),
+                        sum(float(row["ValueKwh"]) for row in daily), places=3,
+                    )
+
     def test_forecast_observations_match_hourly_minima_and_cold_snap_error(self):
         observations_by_day = {}
         for row in self.read_rows("weather_observation"):
@@ -129,6 +175,91 @@ class GridImpactDataGeneratorTests(unittest.TestCase):
 
         self.assertEqual(len(two_day_cold_forecasts), 12)
         self.assertTrue(all(4.0 <= error <= 5.0 for error in two_day_cold_forecasts))
+
+    def test_weather_extension_matches_existing_series_and_covers_requested_dates(self):
+        observations = self.read_rows("weather_observations")
+        forecasts = self.read_rows("weather_forecast_measures")
+        source = {
+            (row["WeatherStationId"], row["Timestamp"]): row
+            for row in self.read_rows("weather_observation")
+        }
+        legacy = {
+            (row["WeatherStationId"], row["ValidDate"], row["LeadDays"]): row
+            for row in self.read_rows("weather_forecast")
+        }
+        types = {row["ObservationTypeId"] for row in self.read_rows("observation_types")}
+        stations = {row["WeatherStationId"] for row in self.read_rows("weather_stations")}
+        self.assertEqual(types, {"TEMP", "WIND"})
+        self.assertEqual(len({row["ObservationId"] for row in observations}), len(observations))
+        self.assertEqual(len({row["ForecastMeasureId"] for row in forecasts}), len(forecasts))
+        self.assertEqual(min(row["ObservationTimestamp"][:10] for row in observations),
+                         (DEFAULT_END_DATE - timedelta(days=9)).isoformat())
+        self.assertEqual(max(row["ObservationTimestamp"][:10] for row in observations),
+                         DEFAULT_END_DATE.isoformat())
+        self.assertEqual({row["ValidDate"] for row in forecasts}, {
+            (DEFAULT_END_DATE - timedelta(days=6) + timedelta(days=day)).isoformat()
+            for day in range(14)
+        })
+        for row in observations:
+            self.assertIn(row["WeatherStationId"], stations)
+            self.assertIn(row["ObservationTypeId"], types)
+            original = source[(row["WeatherStationId"], row["ObservationTimestamp"])]
+            self.assertEqual(row["Value"], original["TempC" if row["ObservationTypeId"] == "TEMP" else "WindSpeedMs"])
+        for row in forecasts:
+            self.assertIn(row["WeatherStationId"], stations)
+            self.assertIn(row["ObservationTypeId"], types)
+            self.assertEqual(
+                date.fromisoformat(row["ValidDate"]) - date.fromisoformat(row["RunDate"]),
+                timedelta(days=int(row["LeadDays"])),
+            )
+            key = row["WeatherStationId"], row["ValidDate"], row["LeadDays"]
+            if row["ObservationTypeId"] == "TEMP" and key in legacy:
+                self.assertEqual(row["ForecastValue"], legacy[key]["ForecastMinC"])
+
+    def test_weather_extension_can_use_existing_workspace_inputs(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "source"
+            source.mkdir()
+            for name in ("weather_observation", "weather_forecast"):
+                (source / f"{name}.csv").write_bytes(
+                    (self.output_dir / f"{name}.csv").read_bytes()
+                )
+            path = source / "weather_forecast.csv"
+            with path.open(newline="", encoding="utf-8") as file:
+                reader = csv.DictReader(file)
+                fields, rows = reader.fieldnames, list(reader)
+            target = next(row for row in rows if row["ValidDate"] == DEFAULT_END_DATE.isoformat())
+            target["ForecastMinC"] = "123.45"
+            with path.open("w", newline="", encoding="utf-8") as file:
+                writer = csv.DictWriter(file, fieldnames=fields, lineterminator="\n")
+                writer.writeheader()
+                writer.writerows(rows)
+            output = Path(temp_dir) / "output"
+            write_datasets(output, DEFAULT_SEED, DEFAULT_END_DATE, source)
+            with (output / "weather_forecast_measures.csv").open(newline="", encoding="utf-8") as file:
+                result = list(csv.DictReader(file))
+            matching = next(row for row in result
+                            if row["WeatherStationId"] == target["WeatherStationId"]
+                            and row["ValidDate"] == target["ValidDate"]
+                            and row["LeadDays"] == target["LeadDays"]
+                            and row["ObservationTypeId"] == "TEMP")
+            self.assertEqual(matching["ForecastValue"], "123.45")
+
+    def test_weather_only_keeps_other_files_and_rejects_incomplete_source(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir)
+            sentinel = output / "weather_forecast.csv"
+            sentinel.write_text("unchanged", encoding="utf-8")
+            counts = write_datasets(output, DEFAULT_SEED, DEFAULT_END_DATE, weather_only=True)
+            self.assertEqual(set(counts), {"observation_types", "weather_observations", "weather_forecast_measures"})
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "unchanged")
+            source = output / "source"
+            source.mkdir()
+            for name in ("weather_observation", "weather_forecast"):
+                lines = (self.output_dir / f"{name}.csv").read_text(encoding="utf-8").splitlines()
+                (source / f"{name}.csv").write_text(lines[0] + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "exactly one observation"):
+                write_datasets(output, DEFAULT_SEED, DEFAULT_END_DATE, source, weather_only=True)
 
     def test_legacy_weather_csv_matches_observation_projection(self):
         observations = self.read_rows("weather_observation")

@@ -36,6 +36,13 @@ MASTER_SCHEMAS = {
         "AssetId STRING, PodId STRING, Type STRING, CommissioningDate DATE, "
         "Manufacturer STRING, LastInspectionDate DATE"
     ),
+    "meter_registers": "RegisterId STRING, MeterId STRING, Quantity STRING, Multiplier INT",
+    "meter_reading_types": "ReadingTypeId STRING, Description STRING, Unit STRING",
+    "reading_statuses": "StatusId STRING, Description STRING",
+    "meter_readings": (
+        "ReadingId STRING, RegisterId STRING, ReadingTypeId STRING, StatusId STRING, "
+        "ReadingTimestamp TIMESTAMP, ValueKwh DOUBLE, IntervalStart TIMESTAMP, IntervalEnd TIMESTAMP"
+    ),
     "weather_stations": (
         "WeatherStationId STRING, Name STRING, Latitude DOUBLE, Longitude DOUBLE, "
         "ElevationM DOUBLE, ClimateZoneCode STRING, Owner STRING, LastInspectionDate DATE"
@@ -49,6 +56,20 @@ SERIES_SCHEMAS = {
     "transformer_load": "Timestamp:datetime, TransformerId:string, LoadKw:real",
     "weather_observation": (
         "Timestamp:datetime, WeatherStationId:string, TempC:real, WindSpeedMs:real"
+    ),
+}
+METERING_TABLES = (
+    "meter_registers", "meter_reading_types", "reading_statuses", "meter_readings",
+)
+WEATHER_SCHEMAS = {
+    "observation_types": "ObservationTypeId STRING, Name STRING, Unit STRING",
+    "weather_observations": (
+        "ObservationId STRING, WeatherStationId STRING, ObservationTypeId STRING, "
+        "ObservationTimestamp TIMESTAMP, Value DOUBLE"
+    ),
+    "weather_forecast_measures": (
+        "ForecastMeasureId STRING, WeatherStationId STRING, ObservationTypeId STRING, "
+        "ValidDate DATE, RunDate DATE, LeadDays INT, Statistic STRING, ForecastValue DOUBLE"
     ),
 }
 
@@ -128,11 +149,16 @@ def discover(client: Client, workspace_id: str, kind: str, name: str) -> dict:
     return matches[0]
 
 
-def upload_csvs(client: Client, files_path: str, data_dir: Path) -> dict[str, int]:
+def upload_csvs(
+    client: Client, files_path: str, data_dir: Path,
+    tables: tuple[str, ...] | None = None,
+) -> dict[str, int]:
     storage = "https://storage.azure.com"
     storage_headers = {"x-ms-version": "2021-06-08"}
     counts = {}
-    for table, fields in TABLE_FIELDS.items():
+    selected = tables if tables is not None else tuple(MASTER_SCHEMAS) + tuple(SERIES_SCHEMAS)
+    for table in selected:
+        fields = TABLE_FIELDS[table]
         file_path = data_dir / f"{table}.csv"
         with file_path.open(newline="", encoding="utf-8") as source:
             reader = csv.DictReader(source)
@@ -144,7 +170,7 @@ def upload_csvs(client: Client, files_path: str, data_dir: Path) -> dict[str, in
     for folder in ("gridimpact",):
         client.request("PUT", f"{files_path}/{folder}?resource=directory",
                        storage, data=b"", headers=storage_headers)
-    for table in TABLE_FIELDS:
+    for table in selected:
         file_path = data_dir / f"{table}.csv"
         contents = file_path.read_bytes()
         url = f"{files_path}/gridimpact/{table}.csv"
@@ -160,14 +186,20 @@ def upload_csvs(client: Client, files_path: str, data_dir: Path) -> dict[str, in
 
 def load_lakehouse(
     client: Client, workspace_id: str, lakehouse: dict, counts: dict[str, int],
+    schemas: dict[str, str] | None = None,
+    target_schema: str = "dbo",
+    preserve_existing: bool = False,
 ) -> None:
+    schemas = MASTER_SCHEMAS if schemas is None else schemas
     base = (
         f"workspaces/{workspace_id}/lakehouses/{lakehouse['id']}"
         "/livyapi/versions/2023-12-01/sessions"
     )
     existing = client.fabric("GET", base)
-    if any(session["state"] not in {"dead", "killed", "success", "error"}
-           for session in existing.get("sessions", [])):
+    sessions = existing.get("sessions", existing.get("items", []))
+    if any(session.get("state", session.get("livyState")) not in
+           {"dead", "killed", "success", "error"}
+           for session in sessions):
         raise RuntimeError("An active Livy session exists; refusing to interrupt it.")
     session = client.fabric("POST", base, {
         "name": "gridimpact-data-load", "kind": "pyspark",
@@ -194,7 +226,7 @@ def load_lakehouse(
         )
         code = (
             "import json\n"
-            f"schemas = {MASTER_SCHEMAS!r}\n"
+            f"schemas = {schemas!r}\n"
             f"expected = {counts!r}\n"
             "frames = {}\n"
             "results = {}\n"
@@ -204,12 +236,23 @@ def load_lakehouse(
             ".schema(schema).csv(source))\n"
             "    assert frame.count() == expected[table], table\n"
             "    frames[table] = frame\n"
+            f"target_schema = {target_schema!r}\n"
+            f"preserve_existing = {preserve_existing!r}\n"
+            "if target_schema != 'dbo':\n"
+            "    spark.sql('CREATE SCHEMA IF NOT EXISTS ' + target_schema)\n"
             "for table, frame in frames.items():\n"
-            "    (frame.write.format('delta').mode('overwrite')"
-            ".option('overwriteSchema', 'true').saveAsTable('dbo.' + table))\n"
-            "    results[table] = spark.table('dbo.' + table).count()\n"
+            "    name = target_schema + '.' + table\n"
+            "    if preserve_existing and spark.catalog.tableExists(name):\n"
+            "        existing = spark.table(name)\n"
+            "        if frame.schema != existing.schema or frame.exceptAll(existing).count() or existing.exceptAll(frame).count():\n"
+            "            raise RuntimeError('Existing table differs; refusing to replace ' + name)\n"
+            "    else:\n"
+            "        mode = 'errorifexists' if preserve_existing else 'overwrite'\n"
+            "        (frame.write.format('delta').mode(mode)"
+            ".option('overwriteSchema', 'true').saveAsTable(name))\n"
+            "    results[table] = spark.table(name).count()\n"
             "    assert results[table] == expected[table], table\n"
-            "    assert frame.exceptAll(spark.table('dbo.' + table)).count() == 0, table\n"
+            "    assert frame.exceptAll(spark.table(name)).count() == 0, table\n"
             "print(json.dumps(results, sort_keys=True))\n"
         )
         statement = client.fabric(
@@ -301,9 +344,39 @@ def main() -> None:
     parser.add_argument("--database", default="GridImpactEventhouse")
     parser.add_argument("--data-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--skip-lakehouse", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--metering-only", action="store_true",
+        help="Replace only the four metering Lakehouse tables; do not load Eventhouse data.",
+    )
+    group.add_argument(
+        "--weather-only", action="store_true",
+        help="Create the new weather schema tables without modifying existing data.",
+    )
     args = parser.parse_args()
+    if (args.metering_only or args.weather_only) and args.skip_lakehouse:
+        parser.error("--metering-only and --weather-only cannot be combined with --skip-lakehouse")
     client = Client()
     lakehouse = discover(client, args.workspace_id, "lakehouses", args.lakehouse)
+    if args.weather_only:
+        counts = upload_csvs(
+            client, lakehouse["properties"]["oneLakeFilesPath"], args.data_dir,
+            tuple(WEATHER_SCHEMAS),
+        )
+        load_lakehouse(
+            client, args.workspace_id, lakehouse, counts, WEATHER_SCHEMAS,
+            target_schema="weather", preserve_existing=True,
+        )
+        return
+    if args.metering_only:
+        counts = upload_csvs(
+            client, lakehouse["properties"]["oneLakeFilesPath"], args.data_dir, METERING_TABLES,
+        )
+        load_lakehouse(
+            client, args.workspace_id, lakehouse, counts,
+            {name: MASTER_SCHEMAS[name] for name in METERING_TABLES},
+        )
+        return
     database = discover(client, args.workspace_id, "kqlDatabases", args.database)
     counts = upload_csvs(client, lakehouse["properties"]["oneLakeFilesPath"], args.data_dir)
     if not args.skip_lakehouse:

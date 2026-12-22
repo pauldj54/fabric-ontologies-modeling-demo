@@ -5,8 +5,8 @@ models:
 
 | Model | Lakehouse tables | Model relationships | Ontology namespace |
 | --- | --- | --- | --- |
-| `GridAssets` | `substations`, `transformers`, `points_of_delivery`, `meters` | Substations → Transformers → Points of Delivery → Meters | `grid` |
-| `WeatherConditions` | `weather_stations`, `weather_forecast` | Weather Stations → Weather Forecast | `weather` |
+| `GridAssets` | `substations`, `transformers`, `points_of_delivery`, `meters`, `meter_registers`, `meter_readings`, `meter_reading_types`, `reading_statuses` | Substations → Transformers → Points of Delivery → Meters → Registers → Readings; reading type and status → Readings | `grid` |
+| `WeatherConditions` | `dbo.weather_stations`, `dbo.weather_forecast`, `weather.observation_types`, `weather.weather_observations`, `weather.weather_forecast_measures` | Stations and Observation Types → Observations and Forecast Measures; Stations → existing Weather Forecast | `weather` |
 
 Each model is a Fabric semantic model item folder with TMDL under
 `<Name>.SemanticModel/definition`. The definitions are local source artifacts;
@@ -36,8 +36,22 @@ The semantic models deliberately do not try to define ontology-only features:
   to `Weather Stations[Weather Station ID]`, but the tables are in separate
   semantic models, so this relationship cannot be represented inside either
   model.
-- Keep `transformer_load` and `weather_observation` in the Eventhouse. They are
-  time-series sources, not tables in either semantic model.
+- Keep `transformer_load` and the original `weather_observation` in the Eventhouse.
+  The new Lakehouse observations are a typed projection of the deployed weather
+  samples captured in `data/weather-workspace-source`, not independent measurements.
+- Design `MeterReading` as a base entity with `IntervalMeterReading` and
+  `AccumulationMeterReading` as subclasses. The semantic model exposes one
+  reading table with a type discriminator; it does not encode inheritance.
+  Bind and validate each subtype separately using suitable filtered source data.
+  Inherited properties do not bring bindings or regular relationships with them.
+
+`Interval Energy (kWh)` sums measured and estimated interval consumption only;
+cumulative register snapshots are not additive. Missing or invalid intervals
+have no value and may prevent reconciliation with cumulative snapshots.
+
+The new weather facts contain mixed units, so filter by observation type before
+interpreting values. The separate legacy forecast table retains its original
+measures and data; overlapping temperature forecasts agree with it.
 
 The definitions include the measures requested for ontology metrics. The
 forecast error is mean absolute error in Celsius. Cold Days counts distinct

@@ -1,0 +1,64 @@
+/// Hourly interval consumption and daily cumulative register snapshots.
+table 'Meter Readings'
+
+	/// Sum measured or estimated interval energy only; snapshots are not additive.
+	measure 'Interval Energy (kWh)' = ```
+			CALCULATE(
+			    SUM('Meter Readings'[Value (kWh)]),
+			    KEEPFILTERS('Meter Readings'[Reading Type ID] = "INTERVAL"),
+			    KEEPFILTERS('Meter Readings'[Status ID] IN { "M", "E" })
+			)
+			```
+		formatString: #,##0.000
+
+	column 'Reading ID'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: ReadingId
+
+	column 'Register ID'
+		dataType: string
+		isHidden
+		summarizeBy: none
+		sourceColumn: RegisterId
+
+	column 'Reading Type ID'
+		dataType: string
+		isHidden
+		summarizeBy: none
+		sourceColumn: ReadingTypeId
+
+	column 'Status ID'
+		dataType: string
+		isHidden
+		summarizeBy: none
+		sourceColumn: StatusId
+
+	column 'Reading Timestamp'
+		dataType: dateTime
+		summarizeBy: none
+		sourceColumn: ReadingTimestamp
+
+	/// Interval energy or cumulative register value; do not sum across reading types.
+	column 'Value (kWh)'
+		dataType: double
+		isHidden
+		summarizeBy: none
+		sourceColumn: ValueKwh
+
+	column 'Interval Start'
+		dataType: dateTime
+		summarizeBy: none
+		sourceColumn: IntervalStart
+
+	column 'Interval End'
+		dataType: dateTime
+		summarizeBy: none
+		sourceColumn: IntervalEnd
+
+	partition 'Meter Readings' = entity
+		mode: directLake
+		source
+			entityName: meter_readings
+			schemaName: dbo
+			expressionSource: 'GridAssets Lakehouse'

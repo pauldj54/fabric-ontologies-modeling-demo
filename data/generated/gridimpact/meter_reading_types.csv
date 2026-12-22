@@ -1,0 +1,3 @@
+ReadingTypeId,Description,Unit
+INTERVAL,Interval energy consumption,kWh
+ACCUMULATION,Cumulative energy register,kWh

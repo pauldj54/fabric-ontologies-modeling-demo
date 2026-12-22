@@ -1,0 +1,24 @@
+/// Distinguishes interval consumption from cumulative register snapshots.
+table 'Meter Reading Types'
+
+	column 'Reading Type ID'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: ReadingTypeId
+
+	column Description
+		dataType: string
+		summarizeBy: none
+		sourceColumn: Description
+
+	column Unit
+		dataType: string
+		summarizeBy: none
+		sourceColumn: Unit
+
+	partition 'Meter Reading Types' = entity
+		mode: directLake
+		source
+			entityName: meter_reading_types
+			schemaName: dbo
+			expressionSource: 'GridAssets Lakehouse'

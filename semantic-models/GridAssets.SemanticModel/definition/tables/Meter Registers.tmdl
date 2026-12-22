@@ -1,0 +1,30 @@
+/// Energy registers belonging to the sampled meters.
+table 'Meter Registers'
+
+	column 'Register ID'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: RegisterId
+
+	column 'Meter ID'
+		dataType: string
+		isHidden
+		summarizeBy: none
+		sourceColumn: MeterId
+
+	column Quantity
+		dataType: string
+		summarizeBy: none
+		sourceColumn: Quantity
+
+	column Multiplier
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: Multiplier
+
+	partition 'Meter Registers' = entity
+		mode: directLake
+		source
+			entityName: meter_registers
+			schemaName: dbo
+			expressionSource: 'GridAssets Lakehouse'

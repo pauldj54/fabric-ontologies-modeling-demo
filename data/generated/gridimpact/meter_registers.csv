@@ -1,0 +1,11 @@
+RegisterId,MeterId,Quantity,Multiplier
+REG-MTR-0001,MTR-0001,Imported energy,1
+REG-MTR-0103,MTR-0103,Imported energy,1
+REG-MTR-0201,MTR-0201,Imported energy,1
+REG-MTR-0305,MTR-0305,Imported energy,1
+REG-MTR-0401,MTR-0401,Imported energy,1
+REG-MTR-0501,MTR-0501,Imported energy,1
+REG-MTR-0601,MTR-0601,Imported energy,1
+REG-MTR-0701,MTR-0701,Imported energy,1
+REG-MTR-0801,MTR-0801,Imported energy,1
+REG-MTR-0901,MTR-0901,Imported energy,1
