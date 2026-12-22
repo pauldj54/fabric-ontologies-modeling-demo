@@ -1,0 +1,48 @@
+/// One physical meter installed at a point of delivery.
+table Meters
+
+	/// Stable meter asset identifier.
+	column 'Meter ID'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: AssetId
+
+	/// Foreign key to the delivery point monitored by this meter.
+	column 'Delivery Point ID'
+		dataType: string
+		isHidden
+		summarizeBy: none
+		sourceColumn: PodId
+
+	/// Meter technology, either conventional or smart.
+	column Type
+		dataType: string
+		summarizeBy: none
+		sourceColumn: Type
+
+	/// Date the meter was commissioned.
+	column 'Commissioning Date'
+		dataType: dateTime
+		formatString: yyyy-MM-dd
+		summarizeBy: none
+		sourceColumn: CommissioningDate
+
+	/// Meter manufacturer.
+	column Manufacturer
+		dataType: string
+		summarizeBy: none
+		sourceColumn: Manufacturer
+
+	/// Date of the most recent meter inspection.
+	column 'Last Inspection Date'
+		dataType: dateTime
+		formatString: yyyy-MM-dd
+		summarizeBy: none
+		sourceColumn: LastInspectionDate
+
+	partition Meters = entity
+		mode: directLake
+		source
+			entityName: meters
+			schemaName: dbo
+			expressionSource: 'GridAssets Lakehouse'

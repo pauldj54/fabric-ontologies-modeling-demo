@@ -1,0 +1,61 @@
+/// One weather station with location, elevation, climate zone, and owner.
+table 'Weather Stations'
+
+	/// Stable key used by forecasts and the cross-model ontology relationship.
+	column 'Weather Station ID'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: WeatherStationId
+
+	/// Human-readable weather station name.
+	column Name
+		dataType: string
+		summarizeBy: none
+		sourceColumn: Name
+
+	/// Latitude in decimal degrees.
+	column Latitude
+		dataType: double
+		dataCategory: Latitude
+		summarizeBy: none
+		sourceColumn: Latitude
+
+	/// Longitude in decimal degrees.
+	column Longitude
+		dataType: double
+		dataCategory: Longitude
+		summarizeBy: none
+		sourceColumn: Longitude
+
+	/// Station elevation above sea level in metres.
+	column 'Elevation (m)'
+		dataType: double
+		formatString: #,##0.0
+		summarizeBy: none
+		sourceColumn: ElevationM
+
+	/// Climate classification code for the station.
+	column 'Climate Zone Code'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: ClimateZoneCode
+
+	/// Organization responsible for the weather station.
+	column Owner
+		dataType: string
+		summarizeBy: none
+		sourceColumn: Owner
+
+	/// Date of the most recent station inspection.
+	column 'Last Inspection Date'
+		dataType: dateTime
+		formatString: yyyy-MM-dd
+		summarizeBy: none
+		sourceColumn: LastInspectionDate
+
+	partition 'Weather Stations' = entity
+		mode: directLake
+		source
+			entityName: weather_stations
+			schemaName: dbo
+			expressionSource: 'WeatherConditions Lakehouse'

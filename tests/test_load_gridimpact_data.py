@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from scripts.load_gridimpact_data import (
     Client, FABRIC_API, MASTER_SCHEMAS, SERIES_SCHEMAS,
-    discover, load_eventhouse, load_lakehouse,
+    METERING_TABLES, WEATHER_SCHEMAS, discover, load_eventhouse, load_lakehouse, main,
 )
 from scripts.generate_gridimpact_data import TABLE_FIELDS
 
@@ -13,9 +13,39 @@ from scripts.generate_gridimpact_data import TABLE_FIELDS
 class GridImpactLoaderTests(unittest.TestCase):
     def test_every_generated_table_has_a_loader_schema(self):
         self.assertEqual(
-            set(MASTER_SCHEMAS) | set(SERIES_SCHEMAS),
+            set(MASTER_SCHEMAS) | set(SERIES_SCHEMAS) | set(WEATHER_SCHEMAS),
             set(TABLE_FIELDS),
         )
+
+    def test_metering_only_load_does_not_touch_other_tables_or_eventhouse(self):
+        lakehouse = {"id": "lakehouse", "properties": {"oneLakeFilesPath": "https://example"}}
+        counts = {table: 1 for table in METERING_TABLES}
+        with patch("sys.argv", ["load_gridimpact_data", "--workspace-id", "workspace", "--metering-only"]), \
+             patch("scripts.load_gridimpact_data.Client"), \
+             patch("scripts.load_gridimpact_data.discover", return_value=lakehouse) as discover_item, \
+             patch("scripts.load_gridimpact_data.upload_csvs", return_value=counts) as upload, \
+             patch("scripts.load_gridimpact_data.load_lakehouse") as load, \
+             patch("scripts.load_gridimpact_data.load_eventhouse") as eventhouse:
+            main()
+            discover_item.assert_called_once()
+            self.assertEqual(upload.call_args.args[3], METERING_TABLES)
+            self.assertEqual(set(load.call_args.args[4]), set(METERING_TABLES))
+            eventhouse.assert_not_called()
+
+    def test_weather_only_is_scoped_and_preserves_existing_tables(self):
+        lakehouse = {"id": "lakehouse", "properties": {"oneLakeFilesPath": "https://example"}}
+        counts = {table: 1 for table in WEATHER_SCHEMAS}
+        with patch("sys.argv", ["load_gridimpact_data", "--workspace-id", "workspace", "--weather-only"]), \
+             patch("scripts.load_gridimpact_data.Client"), \
+             patch("scripts.load_gridimpact_data.discover", return_value=lakehouse), \
+             patch("scripts.load_gridimpact_data.upload_csvs", return_value=counts) as upload, \
+             patch("scripts.load_gridimpact_data.load_lakehouse") as load, \
+             patch("scripts.load_gridimpact_data.load_eventhouse") as eventhouse:
+            main()
+            self.assertEqual(upload.call_args.args[3], tuple(WEATHER_SCHEMAS))
+            self.assertEqual(load.call_args.args[4], WEATHER_SCHEMAS)
+            self.assertEqual(load.call_args.kwargs, {"target_schema": "weather", "preserve_existing": True})
+            eventhouse.assert_not_called()
 
     def test_kql_uses_query_endpoint_only_for_queries(self):
         client = Client()
@@ -79,6 +109,13 @@ class GridImpactLoaderTests(unittest.TestCase):
             self.assertEqual(statement_call.args[2]["kind"], "pyspark")
             self.assertEqual(fabric.call_args.args[0], "DELETE")
             self.assertTrue(fabric.call_args.args[1].endswith("/test-session"))
+
+    def test_livy_item_listing_blocks_concurrent_session(self):
+        client = Client()
+        with patch.object(client, "fabric", return_value={"items": [{"livyState": "idle"}]}) as fabric:
+            with self.assertRaisesRegex(RuntimeError, "active Livy session"):
+                load_lakehouse(client, "workspace", {"id": "lakehouse"}, {})
+            fabric.assert_called_once()
 
     def test_eventhouse_stages_before_replacing_and_refreshes_compatibility_table(self):
         client = Client()

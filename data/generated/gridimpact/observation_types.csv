@@ -1,0 +1,3 @@
+ObservationTypeId,Name,Unit
+TEMP,Temperature,°C
+WIND,Wind speed,m/s

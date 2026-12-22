@@ -1,0 +1,54 @@
+/// One electrical substation and its nearest weather station.
+table Substations
+
+	/// Stable identifier used to connect transformers to their substation.
+	column 'Substation ID'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: SubstationId
+
+	/// Human-readable substation name.
+	column Name
+		dataType: string
+		summarizeBy: none
+		sourceColumn: Name
+
+	/// Latitude in decimal degrees.
+	column Latitude
+		dataType: double
+		dataCategory: Latitude
+		summarizeBy: none
+		sourceColumn: Latitude
+
+	/// Longitude in decimal degrees.
+	column Longitude
+		dataType: double
+		dataCategory: Longitude
+		summarizeBy: none
+		sourceColumn: Longitude
+
+	/// Organization responsible for the substation.
+	column Owner
+		dataType: string
+		summarizeBy: none
+		sourceColumn: Owner
+
+	/// Cross-model key for the nearest weather station.
+	column 'Nearest Weather Station ID'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: NearestWeatherStationId
+
+	/// Date of the most recent substation inspection.
+	column 'Last Inspection Date'
+		dataType: dateTime
+		formatString: yyyy-MM-dd
+		summarizeBy: none
+		sourceColumn: LastInspectionDate
+
+	partition Substations = entity
+		mode: directLake
+		source
+			entityName: substations
+			schemaName: dbo
+			expressionSource: 'GridAssets Lakehouse'

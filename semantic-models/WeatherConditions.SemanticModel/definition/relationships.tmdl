@@ -1,0 +1,24 @@
+relationship 'Weather Forecasts to Weather Stations'
+	fromColumn: 'Weather Forecast'.'Weather Station ID'
+	toColumn: 'Weather Stations'.'Weather Station ID'
+	crossFilteringBehavior: oneDirection
+
+relationship 'Weather Observations to Weather Stations'
+	fromColumn: 'Weather Observations'.'Weather Station ID'
+	toColumn: 'Weather Stations'.'Weather Station ID'
+	crossFilteringBehavior: oneDirection
+
+relationship 'Weather Observations to Observation Types'
+	fromColumn: 'Weather Observations'.'Observation Type ID'
+	toColumn: 'Observation Types'.'Observation Type ID'
+	crossFilteringBehavior: oneDirection
+
+relationship 'Weather Forecast Measures to Weather Stations'
+	fromColumn: 'Weather Forecast Measures'.'Weather Station ID'
+	toColumn: 'Weather Stations'.'Weather Station ID'
+	crossFilteringBehavior: oneDirection
+
+relationship 'Weather Forecast Measures to Observation Types'
+	fromColumn: 'Weather Forecast Measures'.'Observation Type ID'
+	toColumn: 'Observation Types'.'Observation Type ID'
+	crossFilteringBehavior: oneDirection

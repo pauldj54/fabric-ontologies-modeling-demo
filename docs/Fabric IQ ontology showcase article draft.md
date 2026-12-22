@@ -43,7 +43,7 @@ A small distribution network: secondary substations, their transformers, the poi
 | transformer\_load | Eventhouse | 28,800 | 10 transformers x 96 quarter-hours x 30 days, LoadKw |
 | weather\_observation | Eventhouse | 2,160 | 3 stations x 24 hours x 30 days, temp\_c, wind\_speed\_ms |
 
-Plant one story: a four-day cold snap in the last week pushes TR-007 (built 1981, 400 kVA) to roughly 110 to 120% of rating on three evenings, and two other transformers to 85 to 95%. The forecast issued two days ahead under-calls the cold snap by about 4 to 5 °C, so a forecast-driven check flags TR-007 as at risk but not as overloaded. Generate observed\_min\_c by aggregating the hourly series, so the Lakehouse and the Eventhouse agree. A seeded Python generator is enough: daily load profile, a temperature coefficient, and noise. The transformer-area simulation from your utility demo can seed it, as long as nothing customer-specific carries over.
+Plant one story: a four-day cold snap in the last week pushes observed daily minima below −10 °C, drives TR-007 (built 1981, 400 kVA) to roughly 110 to 120% of rating on three evenings, and raises two other transformers to 85 to 95%. The forecast issued two days ahead under-calls the cold snap by about 4 to 5 °C, so a forecast-driven check flags TR-007 as at risk but not as overloaded. Generate observed\_min\_c by aggregating the hourly series, so the Lakehouse and the Eventhouse agree. A seeded Python generator is enough: daily load profile, a temperature coefficient, and noise. The transformer-area simulation from your utility demo can seed it, as long as nothing customer-specific carries over.
 
 **Example GQL query** (untested draft, see the note below)
 

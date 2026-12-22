@@ -1,0 +1,24 @@
+/// Types and units shared by weather observations and forecasts.
+table 'Observation Types'
+
+	column 'Observation Type ID'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: ObservationTypeId
+
+	column Name
+		dataType: string
+		summarizeBy: none
+		sourceColumn: Name
+
+	column Unit
+		dataType: string
+		summarizeBy: none
+		sourceColumn: Unit
+
+	partition 'Observation Types' = entity
+		mode: directLake
+		source
+			entityName: observation_types
+			schemaName: weather
+			expressionSource: 'WeatherConditions Lakehouse'
