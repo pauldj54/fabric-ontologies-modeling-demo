@@ -1,0 +1,11 @@
+AssetId,RatedKva,CommissioningDate,SubstationId,Manufacturer,LastInspectionDate
+TR-001,250,1982-02-02,SUB-01,Northwind Electric,2026-11-18
+TR-002,630,1986-03-03,SUB-01,Contoso Grid,2026-10-30
+TR-003,400,1990-04-04,SUB-02,Fabrikam Power,2026-10-11
+TR-004,250,1994-05-05,SUB-02,Northwind Electric,2026-09-22
+TR-005,630,1998-06-06,SUB-03,Contoso Grid,2026-09-03
+TR-006,400,2002-07-07,SUB-03,Fabrikam Power,2026-08-15
+TR-007,400,1981-06-15,SUB-04,Northwind Electric,2026-07-27
+TR-008,630,2010-09-09,SUB-04,Contoso Grid,2026-07-08
+TR-009,250,2014-10-10,SUB-05,Fabrikam Power,2026-06-19
+TR-010,400,2018-11-11,SUB-06,Northwind Electric,2026-05-31
