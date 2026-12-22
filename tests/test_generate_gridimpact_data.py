@@ -185,6 +185,20 @@ class GridImpactDataGeneratorTests(unittest.TestCase):
             {cold_start + timedelta(days=offset) for offset in range(4)},
         )
 
+    def test_cold_snap_populates_the_cold_days_metric_threshold(self):
+        cold_start = DEFAULT_END_DATE - timedelta(days=6)
+        cold_station_days = {
+            (row["WeatherStationId"], row["ValidDate"])
+            for row in self.read_rows("weather_forecast")
+            if float(row["ObservedMinC"]) < -10
+        }
+        expected_dates = {
+            (station_id, (cold_start + timedelta(days=offset)).isoformat())
+            for station_id in ("WX-01", "WX-02", "WX-03")
+            for offset in range(4)
+        }
+        self.assertEqual(cold_station_days, expected_dates)
+
     def test_repeated_generation_is_byte_identical(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             second_dir = Path(temp_dir) / "repeat"

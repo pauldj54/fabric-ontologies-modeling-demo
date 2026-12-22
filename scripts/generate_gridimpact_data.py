@@ -207,7 +207,7 @@ def generate_datasets(seed: int, end_date: date) -> dict[str, list[dict[str, str
         for station_index in range(1, 4):
             station_id = f"WX-{station_index:02d}"
             if 0 <= cold_day < COLD_SNAP_DAYS:
-                daily_mean = -3.0 - 0.9 * (station_index - 1) - 0.4 * (cold_day % 2)
+                daily_mean = -8.5 - 0.9 * (station_index - 1) - 0.4 * (cold_day % 2)
             else:
                 daily_mean = 9.0 - 1.7 * (station_index - 1) + 1.2 * (day_offset % 6 - 2.5) / 2.5
 

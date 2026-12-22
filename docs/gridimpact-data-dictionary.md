@@ -45,7 +45,7 @@ loader refreshes the `weather_temperature` Eventhouse table from
 - `weather_observation.WeatherStationId` → `weather_stations.WeatherStationId`
 - `weather_forecast.WeatherStationId` → `weather_stations.WeatherStationId`
 - Each transformer has 96 quarter-hour load readings per day for 30 days; each weather station has 24 hourly readings per day for the same range.
-- Each station has one forecast per valid date and lead time (1-3 days). During the four-day cold snap in the final week, the two-day forecast understates the cold by about 4-5 °C; `ObservedMinC` exactly matches the minimum hourly temperature for that station and day.
+- Each station has one forecast per valid date and lead time (1-3 days). During the four-day cold snap in the final week, observed minima fall below -10 °C and the two-day forecast understates the cold by about 4-5 °C; `ObservedMinC` exactly matches the minimum hourly temperature for that station and day.
 - A four-day cold snap occurs during the final seven days. `TR-007` reaches about 112–118% of its rated apparent-power equivalent on three evenings; `TR-003` and `TR-009` reach about 87–95%.
 - Load is stored as real power in kW while equipment is rated in kVA. The generator assumes a 0.9 power factor, so `LoadKw / (RatedKva * 0.9)` is the ratio shown for the scenario. Cold temperatures also increase the baseline load, with small seeded variation.
 

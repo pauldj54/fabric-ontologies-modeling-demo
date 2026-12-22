@@ -1,0 +1,64 @@
+/// One distribution transformer installed at a substation.
+table Transformers
+
+	/// Sum of rated transformer capacity in the current filter context.
+	measure 'Installed Capacity (kVA)' = SUM(Transformers[Rated Capacity (kVA)])
+		formatString: #,##0 "kVA"
+
+	/// Count of transformers commissioned more than 40 years ago.
+	measure 'Transformers Older Than 40 Years' = ```
+			CALCULATE(
+				DISTINCTCOUNT(Transformers[Asset ID]),
+				FILTER(
+					Transformers,
+					Transformers[Commissioning Date] < EDATE(TODAY(), -480)
+				)
+			)
+			```
+		formatString: #,##0
+
+	/// Stable transformer asset identifier.
+	column 'Asset ID'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: AssetId
+
+	/// Nameplate apparent-power rating in kilovolt-amperes.
+	column 'Rated Capacity (kVA)'
+		dataType: int64
+		formatString: #,##0
+		sourceColumn: RatedKva
+
+	/// Date the transformer was commissioned.
+	column 'Commissioning Date'
+		dataType: dateTime
+		formatString: yyyy-MM-dd
+		summarizeBy: none
+		sourceColumn: CommissioningDate
+
+	/// Foreign key to the substation that hosts the transformer.
+	column 'Substation ID'
+		dataType: string
+		isHidden
+		summarizeBy: none
+		sourceColumn: SubstationId
+
+	/// Transformer manufacturer.
+	column Manufacturer
+		dataType: string
+		summarizeBy: none
+		sourceColumn: Manufacturer
+
+	/// Date of the most recent transformer inspection.
+	column 'Last Inspection Date'
+		dataType: dateTime
+		formatString: yyyy-MM-dd
+		summarizeBy: none
+		sourceColumn: LastInspectionDate
+
+	partition Transformers = entity
+		mode: directLake
+		source
+			entityName: transformers
+			schemaName: dbo
+			expressionSource: 'GridAssets Lakehouse'

@@ -1,0 +1,98 @@
+/// One minimum-temperature forecast for a station, valid date, and lead time.
+table 'Weather Forecast'
+
+	/// Lowest forecast minimum in the current filter context.
+	measure 'Forecast Minimum (°C)' = MIN('Weather Forecast'[Forecast Minimum Value (°C)])
+		formatString: 0.0 "°C"
+
+	/// Mean absolute difference between forecast and observed daily minima.
+	measure 'Forecast Error (°C)' = ```
+			AVERAGEX(
+				'Weather Forecast',
+				ABS(
+					'Weather Forecast'[Forecast Minimum Value (°C)]
+						- 'Weather Forecast'[Observed Minimum (°C)]
+				)
+			)
+			```
+		formatString: 0.0 "°C"
+
+	/// Count of distinct station and valid-date pairs colder than -10 °C.
+	measure 'Cold Days' = ```
+			COALESCE(
+				COUNTROWS(
+					FILTER(
+						SUMMARIZE(
+							'Weather Forecast',
+							'Weather Forecast'[Weather Station ID],
+							'Weather Forecast'[Valid Date],
+							"Observed Minimum", MIN('Weather Forecast'[Observed Minimum (°C)])
+						),
+						[Observed Minimum] < -10
+					)
+				),
+				0
+			)
+			```
+		formatString: #,##0
+
+	/// Stable forecast row identifier.
+	column 'Forecast ID'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: ForecastId
+
+	/// Foreign key to the station that produced the forecast.
+	column 'Weather Station ID'
+		dataType: string
+		isHidden
+		summarizeBy: none
+		sourceColumn: WeatherStationId
+
+	/// Date for which the minimum-temperature forecast is valid.
+	column 'Valid Date'
+		dataType: dateTime
+		formatString: yyyy-MM-dd
+		summarizeBy: none
+		sourceColumn: ValidDate
+
+	/// Number of days between forecast run date and valid date.
+	column 'Lead Days'
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: LeadDays
+
+	/// Date the forecast was issued.
+	column 'Run Date'
+		dataType: dateTime
+		formatString: yyyy-MM-dd
+		summarizeBy: none
+		sourceColumn: RunDate
+
+	/// Forecast model label.
+	column 'Model Name'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: ModelName
+
+	/// Forecast minimum temperature in degrees Celsius.
+	column 'Forecast Minimum Value (°C)'
+		dataType: double
+		formatString: 0.0
+		summarizeBy: none
+		sourceColumn: ForecastMinC
+
+	/// Observed daily minimum temperature in degrees Celsius.
+	column 'Observed Minimum (°C)'
+		dataType: double
+		formatString: 0.0
+		summarizeBy: none
+		sourceColumn: ObservedMinC
+
+	partition 'Weather Forecast' = entity
+		mode: directLake
+		source
+			entityName: weather_forecast
+			schemaName: dbo
+			expressionSource: 'WeatherConditions Lakehouse'

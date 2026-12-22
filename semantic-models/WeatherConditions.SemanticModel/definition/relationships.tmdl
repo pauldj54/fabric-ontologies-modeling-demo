@@ -1,0 +1,4 @@
+relationship 'Weather Forecasts to Weather Stations'
+	fromColumn: 'Weather Forecast'.'Weather Station ID'
+	toColumn: 'Weather Stations'.'Weather Station ID'
+	crossFilteringBehavior: oneDirection

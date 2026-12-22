@@ -1,0 +1,14 @@
+relationship 'Transformers to Substations'
+	fromColumn: Transformers.'Substation ID'
+	toColumn: Substations.'Substation ID'
+	crossFilteringBehavior: oneDirection
+
+relationship 'Points of Delivery to Transformers'
+	fromColumn: 'Points of Delivery'.'Transformer ID'
+	toColumn: Transformers.'Asset ID'
+	crossFilteringBehavior: oneDirection
+
+relationship 'Meters to Points of Delivery'
+	fromColumn: Meters.'Delivery Point ID'
+	toColumn: 'Points of Delivery'.'Delivery Point ID'
+	crossFilteringBehavior: oneDirection

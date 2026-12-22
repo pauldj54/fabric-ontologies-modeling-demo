@@ -34,5 +34,15 @@ leave a mixture of versions across tables; rerun the full command to reconcile
 them. Do not run multiple loads concurrently. Use `--skip-lakehouse` only to
 resume after a Lakehouse load completed with the same CSVs.
 
-This is a small demo load, not a production ingestion pipeline. No ontology,
-semantic model, dashboard, or scheduled jobs are created.
+This is a small demo load, not a production ingestion pipeline. The loader does
+not create Fabric workspace ontologies, semantic models, dashboards, or
+scheduled jobs.
+
+## Semantic models
+
+Two Fabric semantic model item definitions are maintained in
+[`semantic-models`](semantic-models/README.md): `GridAssets` and
+`WeatherConditions`. They are Direct Lake models over the six Lakehouse Delta
+tables. The `Workspace ID` and `Lakehouse ID` parameters are set to the demo
+workspace and `GridImpactLakehouse` item; change them when deploying elsewhere.
+The Eventhouse series are intentionally excluded.
