@@ -1,1 +1,2 @@
-# Add project-specific ignore patterns here.
+__pycache__/
+*.py[cod]

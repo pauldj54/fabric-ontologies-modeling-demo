@@ -1,0 +1,7 @@
+SubstationId,Name,Latitude,Longitude,Owner,NearestWeatherStationId,LastInspectionDate
+SUB-01,Grid Substation 01,50.74100,6.75200,North Grid,WX-01,2026-11-09
+SUB-02,Grid Substation 02,50.78200,6.80400,Central Grid,WX-01,2026-10-17
+SUB-03,Grid Substation 03,50.82300,6.85600,South Grid,WX-02,2026-09-24
+SUB-04,Grid Substation 04,50.86400,6.90800,North Grid,WX-02,2026-09-01
+SUB-05,Grid Substation 05,50.90500,6.96000,Central Grid,WX-03,2026-08-09
+SUB-06,Grid Substation 06,50.94600,7.01200,South Grid,WX-03,2026-07-17

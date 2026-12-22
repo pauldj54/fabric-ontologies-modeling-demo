@@ -1,0 +1,4 @@
+WeatherStationId,Name,Latitude,Longitude,Owner,LastInspectionDate
+WX-01,Weather Station 01,50.83500,6.84500,Grid Operations,2026-11-06
+WX-02,Weather Station 02,50.87000,6.89000,Regional Weather Service,2026-10-26
+WX-03,Weather Station 03,50.90500,6.93500,Grid Operations,2026-10-15
