@@ -4,7 +4,8 @@ Synthetic topology and time-series data for the GridImpact Fabric IQ ontology
 showcase. See [the data dictionary](docs/gridimpact-data-dictionary.md) for
 schemas, units, relationships, and the planted cold-snap scenario.
 
-Generate all seven CSVs locally (Python 3.10+, no extra packages):
+Generate the eight dataset CSVs and a legacy compatibility CSV locally
+(Python 3.10+, no extra packages):
 
 ```powershell
 python scripts\generate_gridimpact_data.py
@@ -12,7 +13,7 @@ python -m unittest discover -s tests -v
 ```
 
 After signing into Azure CLI with access to the Fabric workspace, stage the CSVs
-in OneLake, create the five Lakehouse Delta tables through Spark, and ingest the
+in OneLake, create the six Lakehouse Delta tables through Spark, and ingest the
 two Eventhouse tables:
 
 ```powershell
@@ -25,11 +26,13 @@ with `--lakehouse` and `--database`. It uses your Azure CLI session; credentials
 are never written to files. Master data uses explicit Spark types in the `dbo`
 schema. The temporary Livy session is stopped after the load.
 
-Lakehouse loading refuses to replace existing tables. On a completed Lakehouse
-load, use `--skip-lakehouse` to resume Eventhouse ingestion. Eventhouse batches
-carry deterministic ingestion tags, so retrying the same CSVs does not append
-duplicates; different CSV contents are a new dataset and require an explicit
-reload strategy rather than blindly appending them.
+Each run replaces the contents and schema of the six named demo Lakehouse tables
+and replaces the two generated Eventhouse tables after staging. It also refreshes
+the legacy `weather_temperature` table for existing consumers. **Do not use these
+names for other data:** reloading replaces their contents. An interrupted run can
+leave a mixture of versions across tables; rerun the full command to reconcile
+them. Do not run multiple loads concurrently. Use `--skip-lakehouse` only to
+resume after a Lakehouse load completed with the same CSVs.
 
 This is a small demo load, not a production ingestion pipeline. No ontology,
 semantic model, dashboard, or scheduled jobs are created.

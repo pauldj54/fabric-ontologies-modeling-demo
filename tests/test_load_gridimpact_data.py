@@ -4,11 +4,19 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.load_gridimpact_data import (
-    Client, FABRIC_API, discover, load_eventhouse, load_lakehouse,
+    Client, FABRIC_API, MASTER_SCHEMAS, SERIES_SCHEMAS,
+    discover, load_eventhouse, load_lakehouse,
 )
+from scripts.generate_gridimpact_data import TABLE_FIELDS
 
 
 class GridImpactLoaderTests(unittest.TestCase):
+    def test_every_generated_table_has_a_loader_schema(self):
+        self.assertEqual(
+            set(MASTER_SCHEMAS) | set(SERIES_SCHEMAS),
+            set(TABLE_FIELDS),
+        )
+
     def test_kql_uses_query_endpoint_only_for_queries(self):
         client = Client()
         with patch.object(client, "request", return_value={"Tables": []}) as request:
@@ -72,7 +80,7 @@ class GridImpactLoaderTests(unittest.TestCase):
             self.assertEqual(fabric.call_args.args[0], "DELETE")
             self.assertTrue(fabric.call_args.args[1].endswith("/test-session"))
 
-    def test_eventhouse_refuses_to_mix_different_dataset_versions(self):
+    def test_eventhouse_stages_before_replacing_and_refreshes_compatibility_table(self):
         client = Client()
         with tempfile.TemporaryDirectory() as temp_dir:
             data_dir = Path(temp_dir)
@@ -80,18 +88,58 @@ class GridImpactLoaderTests(unittest.TestCase):
                 "Timestamp,TransformerId,LoadKw\n2026-12-22T00:00:00Z,TR-007,400\n",
                 encoding="utf-8",
             )
-            with patch.object(client, "kql", side_effect=[
-                {},
-                {"Tables": [{"Rows": [["ingest-by:gridimpact-another-file-0"]]}]},
-            ]) as kql:
-                with self.assertRaisesRegex(RuntimeError, "refusing to append"):
+            (data_dir / "weather_observation.csv").write_text(
+                "Timestamp,WeatherStationId,TempC,WindSpeedMs\n"
+                "2026-12-22T00:00:00Z,WX-01,-2,3\n",
+                encoding="utf-8",
+            )
+            def response(cluster, database, command):
+                if command.endswith("| count"):
+                    return {"Tables": [{"Rows": [[1]]}]}
+                return {}
+
+            with patch.object(client, "kql", side_effect=response) as kql:
+                load_eventhouse(
+                    client,
+                    {"id": "database", "properties": {"queryServiceUri": "https://example"}},
+                    data_dir,
+                    {"transformer_load": 1, "weather_observation": 1},
+                )
+                commands = [call.args[2] for call in kql.call_args_list]
+                for table in SERIES_SCHEMAS:
+                    replacement = next(i for i, cmd in enumerate(commands)
+                                       if cmd.startswith(f".set-or-replace {table} <|"))
+                    self.assertIn("| count", commands[replacement - 1])
+                    self.assertIn("GridImpactStage_", commands[replacement])
+                self.assertTrue(any(
+                    cmd.startswith(".set-or-replace weather_temperature <| weather_observation")
+                    for cmd in commands
+                ))
+
+    def test_eventhouse_does_not_replace_when_staging_count_is_wrong(self):
+        client = Client()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            data_dir = Path(temp_dir)
+            (data_dir / "transformer_load.csv").write_text(
+                "Timestamp,TransformerId,LoadKw\n2026-12-22T00:00:00Z,TR-007,400\n",
+                encoding="utf-8",
+            )
+            def response(cluster, database, command):
+                if command.endswith("| count"):
+                    return {"Tables": [{"Rows": [[0]]}]}
+                return {}
+
+            with patch.object(client, "kql", side_effect=response) as kql:
+                with self.assertRaisesRegex(RuntimeError, "expected 1 rows, found 0"):
                     load_eventhouse(
                         client,
                         {"id": "database", "properties": {"queryServiceUri": "https://example"}},
                         data_dir,
                         {"transformer_load": 1},
                     )
-                self.assertEqual(kql.call_count, 2)
+                self.assertFalse(any(
+                    call.args[2].startswith(".set-or-replace") for call in kql.call_args_list
+                ))
 
 
 if __name__ == "__main__":
