@@ -38,12 +38,18 @@ MASTER_SCHEMAS = {
     ),
     "weather_stations": (
         "WeatherStationId STRING, Name STRING, Latitude DOUBLE, Longitude DOUBLE, "
-        "Owner STRING, LastInspectionDate DATE"
+        "ElevationM DOUBLE, ClimateZoneCode STRING, Owner STRING, LastInspectionDate DATE"
+    ),
+    "weather_forecast": (
+        "ForecastId STRING, WeatherStationId STRING, ValidDate DATE, LeadDays INT, "
+        "RunDate DATE, ModelName STRING, ForecastMinC DOUBLE, ObservedMinC DOUBLE"
     ),
 }
 SERIES_SCHEMAS = {
     "transformer_load": "Timestamp:datetime, TransformerId:string, LoadKw:real",
-    "weather_temperature": "Timestamp:datetime, WeatherStationId:string, TempC:real",
+    "weather_observation": (
+        "Timestamp:datetime, WeatherStationId:string, TempC:real, WindSpeedMs:real"
+    ),
 }
 
 
@@ -125,9 +131,6 @@ def discover(client: Client, workspace_id: str, kind: str, name: str) -> dict:
 def upload_csvs(client: Client, files_path: str, data_dir: Path) -> dict[str, int]:
     storage = "https://storage.azure.com"
     storage_headers = {"x-ms-version": "2021-06-08"}
-    for folder in ("gridimpact",):
-        client.request("PUT", f"{files_path}/{folder}?resource=directory",
-                       storage, data=b"", headers=storage_headers)
     counts = {}
     for table, fields in TABLE_FIELDS.items():
         file_path = data_dir / f"{table}.csv"
@@ -136,6 +139,13 @@ def upload_csvs(client: Client, files_path: str, data_dir: Path) -> dict[str, in
             if reader.fieldnames != list(fields):
                 raise ValueError(f"{file_path}: headers do not match the data contract")
             counts[table] = sum(1 for _ in reader)
+        if not counts[table]:
+            raise ValueError(f"{file_path}: refusing to load an empty dataset")
+    for folder in ("gridimpact",):
+        client.request("PUT", f"{files_path}/{folder}?resource=directory",
+                       storage, data=b"", headers=storage_headers)
+    for table in TABLE_FIELDS:
+        file_path = data_dir / f"{table}.csv"
         contents = file_path.read_bytes()
         url = f"{files_path}/gridimpact/{table}.csv"
         client.request("PUT", url + "?resource=file", storage,
@@ -186,15 +196,20 @@ def load_lakehouse(
             "import json\n"
             f"schemas = {MASTER_SCHEMAS!r}\n"
             f"expected = {counts!r}\n"
+            "frames = {}\n"
             "results = {}\n"
             "for table, schema in schemas.items():\n"
             f"    source = {source_root!r} + '/' + table + '.csv'\n"
             "    frame = (spark.read.option('header', True).option('mode', 'FAILFAST')"
             ".schema(schema).csv(source))\n"
             "    assert frame.count() == expected[table], table\n"
-            "    frame.write.format('delta').mode('errorifexists').saveAsTable('dbo.' + table)\n"
+            "    frames[table] = frame\n"
+            "for table, frame in frames.items():\n"
+            "    (frame.write.format('delta').mode('overwrite')"
+            ".option('overwriteSchema', 'true').saveAsTable('dbo.' + table))\n"
             "    results[table] = spark.table('dbo.' + table).count()\n"
             "    assert results[table] == expected[table], table\n"
+            "    assert frame.exceptAll(spark.table('dbo.' + table)).count() == 0, table\n"
             "print(json.dumps(results, sort_keys=True))\n"
         )
         statement = client.fabric(
@@ -225,26 +240,15 @@ def load_eventhouse(
     for table, schema in SERIES_SCHEMAS.items():
         contents = (data_dir / f"{table}.csv").read_bytes()
         file_id = hashlib.sha256(contents).hexdigest()[:24]
-        client.kql(cluster, database_name, f".create-merge table {table} ({schema})")
-        extents = client.kql(
-            cluster, database_name, f".show table {table} extents | project Tags"
-        )
-        for extent in extents["Tables"][0]["Rows"]:
-            tags = (extent[0] or "").splitlines()
-            if not tags or any(
-                not tag.startswith(f"ingest-by:gridimpact-{file_id}-") for tag in tags
-            ):
-                raise RuntimeError(
-                    f"{table} contains data from another source or CSV version; "
-                    "refusing to append a different dataset."
-                )
+        staging = f"GridImpactStage_{table}_{file_id}"
+        client.kql(cluster, database_name, f".create-merge table {staging} ({schema})")
         mappings = [
             {"column": column, "Properties": {"Ordinal": index}}
             for index, column in enumerate(TABLE_FIELDS[table])
         ]
         client.kql(
             cluster, database_name,
-            f".create-or-alter table {table} ingestion csv mapping 'GridImpactCsv' "
+            f".create-or-alter table {staging} ingestion csv mapping 'GridImpactCsv' "
             + "'" + json.dumps(mappings) + "'",
         )
         with (data_dir / f"{table}.csv").open(newline="", encoding="utf-8") as source:
@@ -256,18 +260,38 @@ def load_eventhouse(
             csv.writer(batch, lineterminator="\n").writerows(rows[offset:offset + 2000])
             tag = f"gridimpact-{file_id}-{offset}"
             command = (
-                f".ingest inline into table {table} with (format='csv', "
+                f".ingest inline into table {staging} with (format='csv', "
                 "ingestionMappingReference='GridImpactCsv', "
                 f"tags='[\"ingest-by:{tag}\"]', ingestIfNotExists='[\"{tag}\"]') <|\n"
                 + batch.getvalue()
             )
             client.kql(cluster, database_name, command)
-            print(f"Loaded {table}: {min(offset + 2000, len(rows))}/{len(rows)}", flush=True)
+            print(f"Staged {table}: {min(offset + 2000, len(rows))}/{len(rows)}", flush=True)
+        result = client.kql(cluster, database_name, f"{staging} | count")
+        count = result["Tables"][0]["Rows"][0][0]
+        if count != counts[table]:
+            raise RuntimeError(f"{staging}: expected {counts[table]} rows, found {count}")
+        client.kql(cluster, database_name, f".set-or-replace {table} <| {staging}")
         result = client.kql(cluster, database_name, f"{table} | count")
         count = result["Tables"][0]["Rows"][0][0]
         if count != counts[table]:
             raise RuntimeError(f"{table}: expected {counts[table]} rows, found {count}")
+        client.kql(cluster, database_name, f".drop table {staging} ifexists")
         print(f"Verified {table}: {count} rows", flush=True)
+
+    # Keep the original three-column table consistent for existing consumers.
+    client.kql(
+        cluster, database_name,
+        ".set-or-replace weather_temperature <| weather_observation "
+        "| project Timestamp, WeatherStationId, TempC",
+    )
+    result = client.kql(cluster, database_name, "weather_temperature | count")
+    count = result["Tables"][0]["Rows"][0][0]
+    if count != counts["weather_observation"]:
+        raise RuntimeError(
+            f"weather_temperature: expected {counts['weather_observation']} rows, found {count}"
+        )
+    print(f"Verified weather_temperature: {count} rows (compatibility table)", flush=True)
 
 
 def main() -> None:

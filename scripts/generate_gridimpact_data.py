@@ -53,11 +53,23 @@ TABLE_FIELDS = {
         "Name",
         "Latitude",
         "Longitude",
+        "ElevationM",
+        "ClimateZoneCode",
         "Owner",
         "LastInspectionDate",
     ),
+    "weather_forecast": (
+        "ForecastId",
+        "WeatherStationId",
+        "ValidDate",
+        "LeadDays",
+        "RunDate",
+        "ModelName",
+        "ForecastMinC",
+        "ObservedMinC",
+    ),
     "transformer_load": ("Timestamp", "TransformerId", "LoadKw"),
-    "weather_temperature": ("Timestamp", "WeatherStationId", "TempC"),
+    "weather_observation": ("Timestamp", "WeatherStationId", "TempC", "WindSpeedMs"),
 }
 
 SUBSTATION_WEATHER = {
@@ -98,7 +110,7 @@ def _timestamp(value: datetime) -> str:
 
 
 def generate_datasets(seed: int, end_date: date) -> dict[str, list[dict[str, str]]]:
-    """Build all seven datasets in memory using only the Python standard library."""
+    """Build all eight datasets in memory using only the Python standard library."""
     rng = random.Random(seed)
     start_date, end_date = _date_range(end_date)
     cold_snap_start = end_date - timedelta(days=6)
@@ -109,6 +121,8 @@ def generate_datasets(seed: int, end_date: date) -> dict[str, list[dict[str, str
             "Name": f"Weather Station {index:02d}",
             "Latitude": f"{50.80 + index * 0.035:.5f}",
             "Longitude": f"{6.80 + index * 0.045:.5f}",
+            "ElevationM": str((82, 146, 213)[index - 1]),
+            "ClimateZoneCode": ("Cfb", "Cfb", "Dfb")[index - 1],
             "Owner": ("Grid Operations", "Regional Weather Service", "Grid Operations")[
                 (index - 1) % 3
             ],
@@ -185,6 +199,7 @@ def generate_datasets(seed: int, end_date: date) -> dict[str, list[dict[str, str
 
     weather_rows: list[dict[str, str]] = []
     temperature_by_hour: dict[tuple[str, datetime], float] = {}
+    daily_minimum_by_station_day: dict[tuple[str, date], float] = {}
     day_count = (end_date - start_date).days + 1
     for day_offset in range(day_count):
         day = start_date + timedelta(days=day_offset)
@@ -202,11 +217,45 @@ def generate_datasets(seed: int, end_date: date) -> dict[str, list[dict[str, str
                 temperature = daily_mean + diurnal + rng.uniform(-0.65, 0.65)
                 temperature = round(temperature, 2)
                 temperature_by_hour[(station_id, hour_start)] = temperature
+                day_key = (station_id, day)
+                daily_minimum_by_station_day[day_key] = min(
+                    temperature,
+                    daily_minimum_by_station_day.get(day_key, temperature),
+                )
+                wind_speed = rng.uniform(4.0, 13.0) if 0 <= cold_day < COLD_SNAP_DAYS else rng.uniform(1.0, 10.0)
                 weather_rows.append(
                     {
                         "Timestamp": _timestamp(hour_start),
                         "WeatherStationId": station_id,
                         "TempC": f"{temperature:.2f}",
+                        "WindSpeedMs": f"{wind_speed:.2f}",
+                    }
+                )
+
+    forecast_rows: list[dict[str, str]] = []
+    for day_offset in range(day_count):
+        valid_date = start_date + timedelta(days=day_offset)
+        cold_day = (valid_date - cold_snap_start).days
+        for station_index in range(1, 4):
+            station_id = f"WX-{station_index:02d}"
+            observed_minimum = daily_minimum_by_station_day[(station_id, valid_date)]
+            for lead_days in range(1, 4):
+                if 0 <= cold_day < COLD_SNAP_DAYS:
+                    forecast_error = 2.5 + lead_days + rng.uniform(-0.2, 0.2)
+                else:
+                    forecast_error = rng.uniform(-0.6, 0.6) * lead_days
+                forecast_rows.append(
+                    {
+                        "ForecastId": (
+                            f"{station_id}-{valid_date:%Y%m%d}-L{lead_days}"
+                        ),
+                        "WeatherStationId": station_id,
+                        "ValidDate": valid_date.isoformat(),
+                        "LeadDays": str(lead_days),
+                        "RunDate": (valid_date - timedelta(days=lead_days)).isoformat(),
+                        "ModelName": "GridImpact Demo Model",
+                        "ForecastMinC": f"{observed_minimum + forecast_error:.2f}",
+                        "ObservedMinC": f"{observed_minimum:.2f}",
                     }
                 )
 
@@ -255,8 +304,9 @@ def generate_datasets(seed: int, end_date: date) -> dict[str, list[dict[str, str
         "points_of_delivery": points_of_delivery,
         "meters": meters,
         "weather_stations": weather_stations,
+        "weather_forecast": forecast_rows,
         "transformer_load": load_rows,
-        "weather_temperature": weather_rows,
+        "weather_observation": weather_rows,
     }
 
 
@@ -275,6 +325,17 @@ def write_datasets(
             writer.writeheader()
             writer.writerows(rows)
         row_counts[table_name] = len(rows)
+    legacy_fields = ("Timestamp", "WeatherStationId", "TempC")
+    with (output_dir / "weather_temperature.csv").open(
+        "w", newline="", encoding="utf-8"
+    ) as output_file:
+        writer = csv.DictWriter(output_file, fieldnames=legacy_fields, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(
+            {field: row[field] for field in legacy_fields}
+            for row in datasets["weather_observation"]
+        )
+    row_counts["weather_temperature"] = len(datasets["weather_observation"])
     return row_counts
 
 

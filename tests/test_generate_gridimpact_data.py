@@ -39,7 +39,9 @@ class GridImpactDataGeneratorTests(unittest.TestCase):
                 "points_of_delivery": 1000,
                 "meters": 1000,
                 "weather_stations": 3,
+                "weather_forecast": 270,
                 "transformer_load": 28800,
+                "weather_observation": 2160,
                 "weather_temperature": 2160,
             },
         )
@@ -56,7 +58,7 @@ class GridImpactDataGeneratorTests(unittest.TestCase):
             )
         )
 
-        weather_rows = self.read_rows("weather_temperature")
+        weather_rows = self.read_rows("weather_observation")
         self.assertTrue(
             all(
                 sum(row["WeatherStationId"] == station_id for row in weather_rows) == 30 * 24
@@ -70,6 +72,7 @@ class GridImpactDataGeneratorTests(unittest.TestCase):
         pods = self.read_rows("points_of_delivery")
         meters = self.read_rows("meters")
         weather_stations = self.read_rows("weather_stations")
+        forecasts = self.read_rows("weather_forecast")
 
         substation_ids = {row["SubstationId"] for row in substations}
         station_ids = {row["WeatherStationId"] for row in weather_stations}
@@ -81,10 +84,62 @@ class GridImpactDataGeneratorTests(unittest.TestCase):
         self.assertTrue(all(row["TransformerId"] in transformer_ids for row in pods))
         self.assertTrue(all(row["PodId"] in pod_ids for row in meters))
         self.assertEqual(len({row["PodId"] for row in meters}), 1000)
+        self.assertTrue(all(row["WeatherStationId"] in station_ids for row in forecasts))
+        self.assertEqual(
+            {(row["WeatherStationId"], row["ValidDate"], row["LeadDays"]) for row in forecasts},
+            {
+                (station_id, (DEFAULT_END_DATE - timedelta(days=offset)).isoformat(), str(lead_days))
+                for station_id in station_ids
+                for offset in range(30)
+                for lead_days in (1, 2, 3)
+            },
+        )
+        self.assertTrue(all(row["ElevationM"] and row["ClimateZoneCode"] for row in weather_stations))
 
         tr_007 = next(row for row in transformers if row["AssetId"] == "TR-007")
         self.assertEqual(tr_007["RatedKva"], "400")
         self.assertEqual(tr_007["CommissioningDate"], "1981-06-15")
+
+    def test_forecast_observations_match_hourly_minima_and_cold_snap_error(self):
+        observations_by_day = {}
+        for row in self.read_rows("weather_observation"):
+            timestamp = datetime.fromisoformat(row["Timestamp"].replace("Z", "+00:00"))
+            key = (row["WeatherStationId"], timestamp.date().isoformat())
+            observations_by_day.setdefault(key, []).append(float(row["TempC"]))
+            self.assertGreaterEqual(float(row["WindSpeedMs"]), 0)
+
+        forecasts = self.read_rows("weather_forecast")
+        cold_start = DEFAULT_END_DATE - timedelta(days=6)
+        two_day_cold_forecasts = []
+        for row in forecasts:
+            key = (row["WeatherStationId"], row["ValidDate"])
+            observed_minimum = min(observations_by_day[key])
+            self.assertAlmostEqual(float(row["ObservedMinC"]), observed_minimum, places=2)
+            self.assertEqual(
+                row["RunDate"],
+                (date.fromisoformat(row["ValidDate"]) - timedelta(days=int(row["LeadDays"]))).isoformat(),
+            )
+            if (
+                int(row["LeadDays"]) == 2
+                and cold_start <= date.fromisoformat(row["ValidDate"]) < cold_start + timedelta(days=4)
+            ):
+                two_day_cold_forecasts.append(
+                    float(row["ForecastMinC"]) - float(row["ObservedMinC"])
+                )
+
+        self.assertEqual(len(two_day_cold_forecasts), 12)
+        self.assertTrue(all(4.0 <= error <= 5.0 for error in two_day_cold_forecasts))
+
+    def test_legacy_weather_csv_matches_observation_projection(self):
+        observations = self.read_rows("weather_observation")
+        legacy = self.read_rows("weather_temperature")
+        self.assertEqual(
+            legacy,
+            [
+                {key: row[key] for key in ("Timestamp", "WeatherStationId", "TempC")}
+                for row in observations
+            ],
+        )
 
     def test_cold_snap_peak_bands_and_dates(self):
         transformers = self.read_rows("transformers")
@@ -117,7 +172,7 @@ class GridImpactDataGeneratorTests(unittest.TestCase):
     def test_four_day_cold_snap_falls_within_final_week(self):
         cold_start = DEFAULT_END_DATE - timedelta(days=6)
         daily_temperatures = {}
-        for row in self.read_rows("weather_temperature"):
+        for row in self.read_rows("weather_observation"):
             timestamp = datetime.fromisoformat(row["Timestamp"].replace("Z", "+00:00"))
             daily_temperatures.setdefault(timestamp.date(), []).append(float(row["TempC"]))
 
@@ -145,7 +200,7 @@ class GridImpactDataGeneratorTests(unittest.TestCase):
             custom_end = date(2027, 1, 31)
             output_dir = Path(temp_dir) / "custom"
             write_datasets(output_dir, DEFAULT_SEED, custom_end)
-            with (output_dir / "weather_temperature.csv").open(
+            with (output_dir / "weather_observation.csv").open(
                 newline="", encoding="utf-8"
             ) as csv_file:
                 rows = list(csv.DictReader(csv_file))
