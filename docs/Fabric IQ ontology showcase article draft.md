@@ -58,7 +58,7 @@ actually execute with the requested filters must be tested in Fabric.
 | **Coincidence:** Did TR-007's overload coincide with a cold snap at its nearest station? Return peak load and observed temperature for matching intervals. | `Transformer` ← `hasTransformer` ← `Substation` → `nearestTo` → `WeatherStation` | `grid.transformers`, `grid.substations` and `weather.weather_stations` provide IDs and rating; Eventhouse `transformer_load` and `weather_observation` provide timestamps, load and `TempC`. No existing DAX measure calculates coincidence. | Match the station key and the 15-minute load sample to the hourly observation in `[hour, hour + 1 hour)` UTC. Define the overload and cold thresholds explicitly; temporal coincidence does not establish cause. An explicit cross-source query/integration is required. |
 | **Replacement candidates:** Among overloaded transformers, which are older than 40 years? Return transformer IDs, age context and delivery-point counts. | `Transformer` → `PointOfDelivery` | GridAssets: `Transformers Older Than 40 Years` on `Transformers`, `Points of Delivery` on `Points of Delivery`; `grid.transformers` and `grid.points_of_delivery`; Eventhouse `transformer_load` for overload. | The age measure counts distinct transformers with nonblank commissioning dates strictly before `EDATE(TODAY(), -480)`; exactly 40 years is excluded. It uses today's date, not the selected scenario date. Combine a per-transformer commissioning-date test with the overload calculation above; the count measure alone is not a list. A recommendation needs more criteria than age and overload. |
 | **Forecast risk:** Which transformers have a nearest station forecasting below −8 °C in the next three valid days, and how many delivery points depend on each? | `Transformer` ← `Substation` → `nearestTo` → `WeatherStation` ← `forecastFor` ← `WeatherForecast`; `Transformer` → `PointOfDelivery` | WeatherConditions: `Forecast Minimum (°C)` on `Weather Forecast`, minimum of `ForecastMinC` from `weather.weather_forecast`; GridAssets: `Points of Delivery` and `grid.substations`, `grid.transformers`, `grid.points_of_delivery`; `weather.weather_stations`. | Specify the UTC as-of/run date, three valid dates and lead-time selection; filter each station's forecast rows before applying the threshold. This is a cold-risk indicator, not an overload prediction. Test propagation across `nearestTo` and both model metrics; there is no cross-model Power BI relationship. |
-| **Forecast accuracy:** On the cold-snap days, how far off was the two-day forecast at TR-007's nearest station? Return mean absolute error in °C, with valid dates and station. | `Transformer` ← `Substation` → `nearestTo` → `WeatherStation` ← `forecastFor` ← `WeatherForecast` | WeatherConditions: `Forecast Error (°C)` on `Weather Forecast`, mean absolute difference between `ForecastMinC` and `ObservedMinC` in `weather.weather_forecast`; grid topology and `weather.weather_stations` identify the station. | Filter `Lead Days = 2` and valid dates; error is unsigned and weighted per nonblank forecast row, not signed forecast bias. Verify cross-model filtering. `ObservedMinC` is a daily minimum derived from hourly weather, not a live Eventhouse query. |
+| **Forecast accuracy:** On the cold-snap days, how far off was the two-day forecast at TR-007's nearest station? Return signed error in °C, with valid dates and station. | `Transformer` ← `Substation` → `nearestTo` → `WeatherStation` ← `forecastFor` ← `WeatherForecast` | WeatherConditions: `Signed Forecast Error (°C)` on `Weather Forecast`, mean `ForecastMinC` minus `ObservedMinC` in `weather.weather_forecast`; grid topology and `weather.weather_stations` identify the station. | Lead 2 is enforced and intersected with existing filters. Positive means warmer than observed; opposite errors can cancel. Verify cross-model filtering. `ObservedMinC` is a daily minimum derived from hourly weather, not a live Eventhouse query. |
 | **Forecast coverage:** Which station has the largest forecast error, and which substations and transformers depend on its weather forecast? | `WeatherForecast` → `WeatherStation` ← `nearestTo` ← `Substation` → `Transformer` | WeatherConditions: `Forecast Error (°C)` from `weather.weather_forecast` and `weather.weather_stations`; GridAssets: `grid.substations` and `grid.transformers`. | Choose a valid-date range and a lead time, rank stations by mean absolute error, and list the mapped assets. Station proximity is a modeling association, not proof of operational forecast usage; validate the cross-model path. |
 | **Meter consumption:** How much interval energy did the sampled meters behind each transformer record on a UTC day? Return kWh and identify the sampled registers. | `Transformer` → `PointOfDelivery` → `Meter` → `MeterRegister` → `MeterReading` | GridAssets: `Interval Energy (kWh)` on `Meter Readings`; `grid.meter_readings`, `grid.meter_registers`, `grid.meters`, `grid.points_of_delivery`, `grid.transformers`, `grid.meter_reading_types`, `grid.reading_statuses`, and `conformed.calendar_dates`. | Sum measured and estimated interval readings only; exclude cumulative snapshots and invalid/missing values. Missing intervals can prevent full reconciliation; snapshots are not additive consumption. Date follows interval **start** in UTC, including the interval ending at midnight in the preceding day. Ten sampled meters do not represent all customers or transformer load. Verify ontology metric and relationship bindings. |
 | **Cold-day exposure:** How many station-days below −10 °C occurred at each station serving a substation? | `Substation` → `nearestTo` → `WeatherStation` ← `WeatherForecast` | WeatherConditions: `Cold Days` on `Weather Forecast`, counting distinct station/valid-date pairs from `weather.weather_forecast.ObservedMinC`; `grid.substations` and `weather.weather_stations` provide the link. | Set a valid-date range; repeated forecast lead times must not multiply station-days. Check station filtering across models. A station shared by substations is the same station-day, not independent weather evidence. |
@@ -109,7 +109,13 @@ become a usable ontology entity.
 | Model | Tables and relationships | Existing measures |
 | --- | --- | --- |
 | `GridAssets` — grid operations, `grid` namespace | 9 tables, 8 relationships: Substations, Transformers, Points of Delivery, Meters, Meter Registers, Meter Readings, Meter Reading Types, Reading Statuses, Date. | `Installed Capacity (kVA)`, `Points of Delivery`, `Transformers Older Than 40 Years`, `Interval Energy (kWh)` |
-| `WeatherConditions` — meteorology, `weather` namespace | 7 tables, 10 relationships: Weather Stations, Weather Forecast, Observation Types, Weather Observations, Weather Forecast Measures, Date, Run Date. The two date roles use the same physical calendar. | `Forecast Minimum (°C)`, `Forecast Error (°C)`, `Cold Days` |
+| `WeatherConditions` — meteorology, `weather` namespace | 7 tables, 10 relationships: Weather Stations, Weather Forecast, Observation Types, Weather Observations, Weather Forecast Measures, Date, Run Date. The two date roles use the same physical calendar. | `Signed Forecast Error (°C)`, `Forecast Minimum (°C)`, `Forecast Error (°C)`, `Cold Days` |
+
+The four featured measures, their intended home entities, units, filter
+semantics, source-based examples and live DAX checks are in the
+[model guide](../semantic-models/README.md#ontology-integration-contract).
+The other measures remain available, including unsigned forecast MAE and
+distinct cold station-days.
 
 The diagrams show the **full checked-in semantic-model table and relationship
 scope**. Arrows run from a filtering dimension/parent to its related table;
@@ -217,6 +223,37 @@ including propagation of station and date filters across models, and compare
 results with the underlying data. Check inheritance and subtype bindings
 separately. Adding Eventhouse time-series bindings and cross-source execution
 also require testing; semantic-model calendars do not filter Eventhouse.
+
+Record the ontology and model IDs, generation date, source modes and actual
+results in the target workspace. In particular:
+
+1. Inspect both entity bindings and metric source model/table for all four
+   featured measures, including whether the agent preserved the first model.
+   Verify entity keys and bind model-derived relationship types, then inspect
+   `nearestTo` direction, keys, binding and sample matching IDs.
+2. Inventory generated `Date`, `Run Date`, reading and weather fact entities
+   and their bindings before and after the second model is added. There is no
+   measure-only table here. Do not rely on hiding tables to suppress entities;
+   hidden-table behavior and calendar reconciliation are **unverified**. Do
+   not delete entities needed for metrics or relationships without retesting.
+3. Run the [source-based DAX checks](../semantic-models/README.md#post-deployment-checks)
+   and compare each available ontology metric in matching contexts. Test an
+   actual cross-model question separately; neither the model relationship nor
+   a graph sketch proves a metric accepts cross-domain filters.
+4. Inspect graph projection's eligible/ineligible list for generated entities
+   and relationships and record reasons. Separately attempt Eventhouse
+   time-series bindings on `Transformer` (`TransformerId`, `Timestamp`,
+   `LoadKw`) and `WeatherStation` (`WeatherStationId`, `Timestamp`, `TempC`,
+   `WindSpeedMs`); verify matching static keys, timestamps and sample values.
+   Check eligibility again after adding each binding, including multi-source
+   entities. Capture the precise UI message if blocked; do not claim success
+   or substitute a different design without stating the limitation.
+
+**Validation status:** No authenticated Fabric workspace or deployed ontology
+was available for this repository change. Two-model generation, the named
+entity/metric mappings, `nearestTo`, hidden-table effects, metric evaluation,
+Eventhouse bindings and multi-source eligibility are **unverified**, not
+observed product failures. The source checks are local calculations only.
 
 **Known graph limitation:** Microsoft's
 [graph documentation](https://learn.microsoft.com/en-us/fabric/iq/ontology/how-to-use-ontology-graph)
