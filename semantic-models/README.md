@@ -81,6 +81,40 @@ preview does not support projecting entities bound to semantic models; a
 separately validated Lakehouse-bound projection would be needed for the graph
 example. See the article's preview limitations and validation spike.
 
+## GridAssets topology and filtering
+
+GridAssets preserves separate entity tables for the ontology demonstration,
+rather than flattening them into dimensions around a fact. This makes the
+asset topology explicit but is not a textbook analytical star: filters must
+travel through the chain, and downstream selections do not automatically
+restrict upstream assets. An analytical star could simplify some reporting,
+but would be a different design and is not required for this demonstration.
+
+| Table | Grain and role |
+| --- | --- |
+| Substations, Transformers, Points of Delivery, Meters | One row per identified asset or delivery point; related entity/lookup tables. Transformer capacity is at transformer grain and annual energy at delivery-point grain. |
+| Meter Registers | One row per register associated with a meter; an entity/lookup table, not a reading. |
+| Meter Readings | One row per reading ID: hourly interval energy or a daily cumulative register snapshot. This is the metering fact; do not sum the two reading types together. |
+| Meter Reading Types, Reading Statuses, Date | One row per type, status or calendar date respectively; lookup tables that filter readings. |
+
+The active many-to-one relationships filter in one direction, from Substations
+through Transformers → Points of Delivery → Meters → Meter Registers → Meter
+Readings. A transformer selection therefore restricts interval energy to its
+downstream sampled registers. A register, reading, reading type, status, or Date
+selection filters readings but does **not** travel back to Transformers or
+Points of Delivery; their capacity and point-count measures retain any
+independently applied upstream filters. Intersections of upstream and
+downstream selections can leave no readings without changing the upstream
+capacity. Visual-level filters or explicit DAX calculations can add different
+context; these statements describe the model relationships and measures as
+defined here.
+
+The showcased metering question follows the downstream path and needs no
+reverse-filtering measure. Questions that start at a downstream reading and
+ask for upstream assets need an explicitly designed, validated calculation or
+query; do not assume reverse propagation or enable blanket bidirectional
+filtering. Cross-model ontology paths require separate binding and validation.
+
 ## Date strategy
 
 Both models reference the same physical `conformed.calendar_dates` table; their
@@ -127,18 +161,52 @@ pure star schema. For overload examples, the generator assumes power factor
 
 The local tests do not execute DAX or validate Direct Lake relationships.
 After deploying the shared table and both updated models, run queries against
-the actual Fabric models. For the default generated dataset, the following
-GridAssets query should return **8.972 kWh** and includes the 0.303 kWh
-interval ending 2026-12-23 00:00 UTC exactly once:
+the actual Fabric models. For the default generated dataset, run this query
+against GridAssets with no other filters:
 
 ```dax
 EVALUATE
 CALCULATETABLE(
-    ROW("Interval Energy (kWh)", [Interval Energy (kWh)]),
-    'Meter Registers'[Register ID] = "REG-MTR-0001",
+    UNION(
+        ROW("Case", "All", "Energy", [Interval Energy (kWh)],
+            "Capacity", [Installed Capacity (kVA)], "Points", [Points of Delivery]),
+        CALCULATETABLE(
+            ROW("Case", "Transformer", "Energy", [Interval Energy (kWh)],
+                "Capacity", [Installed Capacity (kVA)], "Points", [Points of Delivery]),
+            Transformers[Asset ID] = "TR-001"
+        ),
+        CALCULATETABLE(
+            ROW("Case", "Register", "Energy", [Interval Energy (kWh)],
+                "Capacity", [Installed Capacity (kVA)], "Points", [Points of Delivery]),
+            'Meter Registers'[Register ID] = "REG-MTR-0001"
+        ),
+        CALCULATETABLE(
+            ROW("Case", "Mismatch", "Energy", [Interval Energy (kWh)],
+                "Capacity", [Installed Capacity (kVA)], "Points", [Points of Delivery]),
+            Transformers[Asset ID] = "TR-002",
+            'Meter Registers'[Register ID] = "REG-MTR-0001"
+        )
+    ),
     'Date'[Date] = DATE(2026, 12, 22)
 )
 ```
+
+| Case | Energy (kWh) | Capacity (kVA) | Points |
+| --- | ---: | ---: | ---: |
+| All | 107.366 | 4,240 | 1,000 |
+| Transformer | 8.972 | 250 | 100 |
+| Register | 8.972 | 4,240 | 1,000 |
+| Mismatch | BLANK | 630 | 100 |
+
+TR-001 supplies `REG-MTR-0001`; TR-002 does not. The transformer selection
+restricts readings, while the register and Date selections do not restrict
+upstream measures. The 8.972 kWh includes the 0.303 kWh interval ending
+2026-12-23 00:00 UTC exactly once. These expectations were checked against
+the default generated source and the checked-in relationship definitions,
+not executed against a deployed model in this environment. A different seed,
+date, deployment, or model context may give different values; check source
+data and model metadata before interpreting discrepancies. Record actual
+results and validate the model and ontology bindings in the target workspace.
 
 In WeatherConditions, confirm that valid date 2026-12-17 and run date
 2026-12-15 select the three station forecasts at lead 2, and that selecting

@@ -184,6 +184,44 @@ class GridImpactDataGeneratorTests(unittest.TestCase):
         self.assertTrue(all(not row["IntervalStart"] for row in readings
                             if row["ReadingTypeId"] == "ACCUMULATION"))
 
+    def test_documented_topology_filter_examples_match_source_data(self):
+        transformers = self.read_rows("transformers")
+        points = self.read_rows("points_of_delivery")
+        point_transformer = {row["PodId"]: row["TransformerId"] for row in points}
+        meter_transformer = {
+            row["AssetId"]: point_transformer[row["PodId"]] for row in self.read_rows("meters")
+        }
+        register_transformer = {
+            row["RegisterId"]: meter_transformer[row["MeterId"]]
+            for row in self.read_rows("meter_registers")
+        }
+        readings = [
+            row for row in self.read_rows("meter_readings")
+            if row["IntervalStart"][:10] == "2026-12-22"
+            and row["ReadingTypeId"] == "INTERVAL" and row["StatusId"] in {"M", "E"}
+        ]
+        register = "REG-MTR-0001"
+        self.assertEqual(register_transformer[register], "TR-001")
+        for transformer, register_filter, energy, capacity, point_count in (
+            (None, None, 107.366, 4240, 1000),
+            ("TR-001", None, 8.972, 250, 100),
+            (None, register, 8.972, 4240, 1000),
+            ("TR-002", register, 0, 630, 100),
+        ):
+            with self.subTest(transformer=transformer, register=register_filter):
+                selected = [
+                    row for row in readings
+                    if (transformer is None or register_transformer[row["RegisterId"]] == transformer)
+                    and (register_filter is None or row["RegisterId"] == register_filter)
+                ]
+                self.assertAlmostEqual(sum(float(row["ValueKwh"]) for row in selected), energy)
+                self.assertEqual(sum(int(row["RatedKva"]) for row in transformers
+                                     if transformer is None or row["AssetId"] == transformer), capacity)
+                self.assertEqual(sum(transformer is None or row["TransformerId"] == transformer
+                                     for row in points), point_count)
+                if transformer == "TR-002":
+                    self.assertFalse(selected)
+
     def test_forecast_roles_and_cold_station_day_grain(self):
         forecasts = self.read_rows("weather_forecast")
         valid = [row for row in forecasts if row["ValidDate"] == "2026-12-17"]

@@ -149,7 +149,28 @@ is `WeatherForecast` → `WeatherStation`; this differs from the weather
 diagram's filtering arrow. Namespaces, identity reconciliation, keys,
 relationship directions and bindings must be reviewed rather than assumed.
 
-The topology chain is not a pure star schema. For the planned metering
+The GridAssets chain is an ontology-oriented topology, not a textbook
+analytical star. Substations, transformers, delivery points, meters and
+registers each have one row per identified entity; capacity is at transformer
+grain and annual energy at delivery-point grain. Meter Readings is a fact
+with one row per reading: hourly interval energy or a daily cumulative
+snapshot. Reading types, statuses and Date are lookup tables. Keeping these
+entities separate makes the topology visible but requires filters to traverse
+the chain; a flattened analytical star would make different trade-offs.
+
+The model's single-direction relationships let a transformer selection
+restrict downstream interval readings. A register or reading selection, or a
+Date, status or reading-type selection, does not automatically filter back to
+transformer capacity or delivery-point counts. The meter-consumption question
+uses the downstream path; it does not justify blanket bidirectional filters.
+Questions starting downstream and asking for upstream assets need an explicit,
+validated calculation or query. Ontology relationship traversal and
+cross-model filtering are separate capabilities to validate, not automatic
+Power BI filter propagation. The [model guide](../semantic-models/README.md#post-deployment-checks)
+provides contrasting DAX cases, expected source-data results, and the live
+validation limitation.
+
+For the planned metering
 inheritance demonstration, `MeterReading` is a base type with
 `IntervalMeterReading` and `AccumulationMeterReading` subclasses. Both derive
 from one reading table with a type discriminator; bind each subtype to suitable
