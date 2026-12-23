@@ -212,7 +212,11 @@ class SemanticModelDefinitionTests(unittest.TestCase):
                     )
                 )
                 self.assertEqual(actual, relationships)
-                self.assertEqual(content.count("crossFilteringBehavior: oneDirection"), len(relationships))
+                blocks = re.split(r"(?m)^relationship ", content)[1:]
+                self.assertEqual(len(blocks), len(relationships))
+                for block in blocks:
+                    self.assertEqual(block.count("crossFilteringBehavior: oneDirection"), 1)
+                    self.assertNotIn("isActive: false", block)
 
     def test_direct_lake_parameters_are_required_and_eventhouse_tables_are_excluded(self):
         all_tmdl = "\n".join(
