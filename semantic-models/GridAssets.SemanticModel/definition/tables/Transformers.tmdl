@@ -5,13 +5,14 @@ table Transformers
 	measure 'Installed Capacity (kVA)' = SUM(Transformers[Rated Capacity (kVA)])
 		formatString: #,##0 "kVA"
 
-	/// Count of transformers commissioned more than 40 years ago.
+	/// Count distinct transformers with a nonblank commissioning date strictly before EDATE(TODAY(), -480); current age, not historical as-of age.
 	measure 'Transformers Older Than 40 Years' = ```
 			CALCULATE(
 				DISTINCTCOUNT(Transformers[Asset ID]),
 				FILTER(
 					Transformers,
-					Transformers[Commissioning Date] < EDATE(TODAY(), -480)
+					NOT ISBLANK(Transformers[Commissioning Date])
+						&& Transformers[Commissioning Date] < EDATE(TODAY(), -480)
 				)
 			)
 			```
