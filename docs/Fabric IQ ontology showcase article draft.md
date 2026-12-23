@@ -4,48 +4,216 @@ Dec 17, 2026 · @Paul Vicente Hernandez Moreno
 
 ## The pitch
 
-This is a data modeling article: it builds a small grid ontology in Fabric IQ and explains the reason behind each modeling choice. Agents, rules, dashboards, version history and import are left to follow-up posts.
+**Working title:** *Two semantic models, one ontology: modeling a power grid in Fabric IQ*.
 
-The article follows one model through four moves:
+This article explains modeling choices through a synthetic grid-impact scenario.
+Grid operations owns the `GridAssets` semantic model; meteorology owns
+`WeatherConditions`. The intended demonstration generates an ontology from the
+first model and adds the second with the ontology agent. It then examines
+entities, relationships, namespaces, inheritance, shared properties, and
+metrics. Export and a graph query are potential follow-ups, not prerequisites
+for the semantic-model demonstration.
 
-1. Model it: entity types, relationship types, namespaces, inheritance and shared properties.
-2. Bind it: master data from a Lakehouse, load and weather series from an Eventhouse.
-3. Query it: materialize a graph and run one GQL path query.
-4. Export it: write the model to Turtle so it lives in a repository.
+**Status:** The repository contains synthetic data generators and local TMDL
+definitions, not a deployed ontology, graph, or Turtle export. The workflow,
+bindings, metrics, and cross-model answers below are a design and validation
+plan, not observed Fabric results. Microsoft documents the generation workflow
+in preview; the actual deployment and validation spike still need to be run.
 
-Working title: *Modeling a power grid in Fabric IQ ontology: entities, inheritance, namespaces and a graph you can query*.
-
-The model is judged by competency questions, such as which points of delivery lose supply if a transformer fails. If it answers them without ad hoc joins, the design works.
-
-One technical risk decides the shape of the model: whether an entity with both a Lakehouse and an Eventhouse binding can enter the graph. The feature map explains how to test that first.
+A semantic model is **not required** to create an ontology: entities can also
+be modeled and bound directly to supported data sources. Here the two models
+are useful because their existing relationships inform generated relationship
+types and their DAX measures can surface as linked ontology metrics. An
+ontology relationship does not create a Power BI relationship or filter between
+the independent models.
 
 ## Use case: grid impact explorer
 
-A small distribution network: secondary substations, their transformers, the points of delivery behind them, and the load and weather that stress them.
+The network contains substations, transformers, delivery points, meters, a
+small meter-reading sample, and weather stations and forecasts. A planted
+four-day cold snap makes it possible to explore asset risk, impact and weather
+together. All data is synthetic; the team ownership described here is a demo
+design, not evidence that every source table has an owner column.
 
-**Competency questions the model must answer**
+For the default generator scenario, TR-007 was commissioned in 1981 and is
+rated at 400 kVA. It reaches about 112–118% of rated apparent-power equivalent
+on three cold evenings; TR-003 and TR-009 reach about 87–95%. Load is real
+power in kW, so the percentage is **100 × LoadKw / (RatedKva × 0.9)**, using the
+generator's assumed power factor of 0.9. This is a scenario assumption, not a
+measured power factor. The data dictionary describes the default UTC dates and
+the differences between generated data and the checked-in weather snapshot.
 
-- Which transformers ran above 80% of rated power in the last 24 hours, and how many points of delivery depend on each?
-- If transformer TR-007 fails, which points of delivery and meters lose supply?
-- Did the overload coincide with a cold snap at the nearest weather station?
-- Which overloaded transformers are older than 40 years, and so first in line for replacement?
+## Business questions and source contracts
 
-**Data to generate**
+These are **showcase questions**, not claims of successful ontology queries.
+Proposed entity and relationship names below are business names to verify after
+generation and binding. A metric is a link to the named DAX measure on the
+entity generated from its host table; whether a cross-model question can
+actually execute with the requested filters must be tested in Fabric.
 
-| Table | Store | Rows | Notes |
+| Question and intended result | Entities and relationship path | Measures and data sources | Execution and interpretation |
 | --- | --- | --- | --- |
-| substations | Lakehouse | 6 | Name, coordinates, owner, last\_inspection\_date, nearest\_station\_id (points into the weather model) |
-| transformers | Lakehouse | 10 | Rated kVA (250, 400, 630), commissioning date 1978 to 2021, manufacturer, owner, last\_inspection\_date, SubstationId |
-| points\_of\_delivery | Lakehouse | \~1,000 | TransformerId, segment (household, commercial), annual kWh |
-| meters | Lakehouse | \~1,000 | PodId, type (conventional, smart), commissioning date, manufacturer, owner, last\_inspection\_date |
-| weather\_stations | Lakehouse | 3 | Name, coordinates, elevation, climate zone code, owner, last\_inspection\_date |
-| weather\_forecast | Lakehouse | 270 | 3 stations x 30 valid days x lead times of 1 to 3 days, forecast\_min\_c and observed\_min\_c, one model |
-| transformer\_load | Eventhouse | 28,800 | 10 transformers x 96 quarter-hours x 30 days, LoadKw |
-| weather\_observation | Eventhouse | 2,160 | 3 stations x 24 hours x 30 days, temp\_c, wind\_speed\_ms |
+| **Impact:** If TR-007 fails, which delivery points and meters depend on it? Return their IDs and a delivery-point count. | `Transformer` → `supplies` → `PointOfDelivery` → `hasMeter` → `Meter` | GridAssets: `Points of Delivery` on `Points of Delivery`, a distinct count of `Delivery Point ID`; `grid.transformers`, `grid.points_of_delivery`, `grid.meters`. | Topology represents potential impact, not an observed outage or switching state. The metric and entity traversal are to be validated; the GQL sketch below needs a separately eligible graph. |
+| **Overload:** Which transformers exceeded 80% in the last 24 hours, and how many delivery points depend on each? Return peak percentage and distinct point count per transformer. | `Transformer` → `PointOfDelivery` | GridAssets: `Points of Delivery`; `grid.transformers.RatedKva` and `grid.points_of_delivery`; Eventhouse `transformer_load` (`TransformerId`, `Timestamp`, `LoadKw`). | No overload DAX measure exists. Join by transformer ID using an explicit supported integration/query; select a specified UTC as-of time and `[as-of − 24h, as-of)`, then take the maximum 100 × `LoadKw / (RatedKva × 0.9)`. The model Date table does not filter Eventhouse. |
+| **Coincidence:** Did TR-007's overload coincide with a cold snap at its nearest station? Return peak load and observed temperature for matching intervals. | `Transformer` ← `hasTransformer` ← `Substation` → `nearestTo` → `WeatherStation` | `grid.transformers`, `grid.substations` and `weather.weather_stations` provide IDs and rating; Eventhouse `transformer_load` and `weather_observation` provide timestamps, load and `TempC`. No existing DAX measure calculates coincidence. | Match the station key and the 15-minute load sample to the hourly observation in `[hour, hour + 1 hour)` UTC. Define the overload and cold thresholds explicitly; temporal coincidence does not establish cause. An explicit cross-source query/integration is required. |
+| **Replacement candidates:** Among overloaded transformers, which are older than 40 years? Return transformer IDs, age context and delivery-point counts. | `Transformer` → `PointOfDelivery` | GridAssets: `Transformers Older Than 40 Years` on `Transformers`, `Points of Delivery` on `Points of Delivery`; `grid.transformers` and `grid.points_of_delivery`; Eventhouse `transformer_load` for overload. | The age measure counts distinct transformers commissioned before `EDATE(TODAY(), -480)`; it uses today's date, not the selected scenario date. Combine a per-transformer commissioning-date test with the overload calculation above; the count measure alone is not a list. A recommendation needs more criteria than age and overload. |
+| **Forecast risk:** Which transformers have a nearest station forecasting below −8 °C in the next three valid days, and how many delivery points depend on each? | `Transformer` ← `Substation` → `nearestTo` → `WeatherStation` ← `forecastFor` ← `WeatherForecast`; `Transformer` → `PointOfDelivery` | WeatherConditions: `Forecast Minimum (°C)` on `Weather Forecast`, minimum of `ForecastMinC` from `weather.weather_forecast`; GridAssets: `Points of Delivery` and `grid.substations`, `grid.transformers`, `grid.points_of_delivery`; `weather.weather_stations`. | Specify the UTC as-of/run date, three valid dates and lead-time selection; filter each station's forecast rows before applying the threshold. This is a cold-risk indicator, not an overload prediction. Test propagation across `nearestTo` and both model metrics; there is no cross-model Power BI relationship. |
+| **Forecast accuracy:** On the cold-snap days, how far off was the two-day forecast at TR-007's nearest station? Return mean absolute error in °C, with valid dates and station. | `Transformer` ← `Substation` → `nearestTo` → `WeatherStation` ← `forecastFor` ← `WeatherForecast` | WeatherConditions: `Forecast Error (°C)` on `Weather Forecast`, mean absolute difference between `ForecastMinC` and `ObservedMinC` in `weather.weather_forecast`; grid topology and `weather.weather_stations` identify the station. | Filter `Lead Days = 2` and valid dates; error is unsigned and weighted per nonblank forecast row, not signed forecast bias. Verify cross-model filtering. `ObservedMinC` is a daily minimum derived from hourly weather, not a live Eventhouse query. |
+| **Forecast coverage:** Which station has the largest forecast error, and which substations and transformers depend on its weather forecast? | `WeatherForecast` → `WeatherStation` ← `nearestTo` ← `Substation` → `Transformer` | WeatherConditions: `Forecast Error (°C)` from `weather.weather_forecast` and `weather.weather_stations`; GridAssets: `grid.substations` and `grid.transformers`. | Choose a valid-date range and a lead time, rank stations by mean absolute error, and list the mapped assets. Station proximity is a modeling association, not proof of operational forecast usage; validate the cross-model path. |
+| **Meter consumption:** How much interval energy did the sampled meters behind each transformer record on a UTC day? Return kWh and identify the sampled registers. | `Transformer` → `PointOfDelivery` → `Meter` → `MeterRegister` → `MeterReading` | GridAssets: `Interval Energy (kWh)` on `Meter Readings`; `grid.meter_readings`, `grid.meter_registers`, `grid.meters`, `grid.points_of_delivery`, `grid.transformers`, `grid.meter_reading_types`, `grid.reading_statuses`, and `conformed.calendar_dates`. | Sum measured and estimated interval readings only; exclude cumulative snapshots and invalid/missing values. Date follows interval **start** in UTC, including the interval ending at midnight in the preceding day. Ten sampled meters do not represent total transformer demand. Verify ontology metric and relationship bindings. |
+| **Cold-day exposure:** How many station-days below −10 °C occurred at each station serving a substation? | `Substation` → `nearestTo` → `WeatherStation` ← `WeatherForecast` | WeatherConditions: `Cold Days` on `Weather Forecast`, counting distinct station/valid-date pairs from `weather.weather_forecast.ObservedMinC`; `grid.substations` and `weather.weather_stations` provide the link. | Set a valid-date range; repeated forecast lead times must not multiply station-days. Check station filtering across models. A station shared by substations is the same station-day, not independent weather evidence. |
 
-Plant one story: a four-day cold snap in the last week pushes observed daily minima below −10 °C, drives TR-007 (built 1981, 400 kVA) to roughly 110 to 120% of rating on three evenings, and raises two other transformers to 85 to 95%. The forecast issued two days ahead under-calls the cold snap by about 4 to 5 °C, so a forecast-driven check flags TR-007 as at risk but not as overloaded. Generate observed\_min\_c by aggregating the hourly series, so the Lakehouse and the Eventhouse agree. A seeded Python generator is enough: daily load profile, a temperature coefficient, and noise. The transformer-area simulation from your utility demo can seed it, as long as nothing customer-specific carries over.
+`WeatherConditions` also includes typed `weather.weather_observations` and
+`weather.weather_forecast_measures`, with `weather.observation_types` for
+units. They are separate from the legacy forecast measure source above. Filter
+by observation type before interpreting values: temperature and wind cannot be
+aggregated together. Forecasts are at station, valid date, lead time and model
+grain; `Date` filters valid dates and `Run Date` filters run dates. A rolling
+24-hour window is not a calendar day. All stored series and day boundaries are
+UTC, with no business-local or daylight-saving conversion.
 
-**Example GQL query** (untested draft, see the note below)
+## Data sources and provenance
+
+The complete table schemas, default row counts and generation commands are in
+the [data dictionary](gridimpact-data-dictionary.md); the complete model
+definitions and deployment caveats are in the
+[semantic-model documentation](../semantic-models/README.md).
+
+| Source | What it contains and how it is used |
+| --- | --- |
+| Lakehouse `grid` | Eight tables: substations, transformers, points of delivery, meters, meter registers, meter readings, meter reading types and reading statuses. GridAssets reads these in Direct Lake. |
+| Lakehouse `weather` | Five tables: weather stations, the legacy daily forecast, observation types, typed weather observations and typed forecast measures. WeatherConditions reads these in Direct Lake. |
+| Lakehouse `conformed.calendar_dates` | One physical calendar, represented by GridAssets `Date` and WeatherConditions `Date` and `Run Date`. These are independent model tables, not cross-model filters. |
+| Eventhouse `transformer_load` | The original 15-minute `LoadKw` series; excluded from both semantic models. |
+| Eventhouse `weather_observation` | The original hourly `TempC` and `WindSpeedMs` series; excluded from both semantic models. |
+
+The Lakehouse `weather.weather_observations` is a **typed projection** of the
+weather samples in `data/weather-workspace-source/weather_observation.csv`,
+not independent measurements or a live link to Eventhouse. The checked-in
+weather extension and forecast measures use that workspace snapshot; it can
+differ from a newly generated default scenario. The legacy
+`weather.weather_forecast` contains daily observed minima derived from the
+hourly series used to produce that forecast dataset. Do not assume separately
+loaded snapshots match: verify their provenance and values in the target
+workspace. The loader's full run creates the original Lakehouse tables and
+Eventhouse series; its separate `--weather-only` workflow creates the three
+weather extension tables. Neither creates the semantic models or ontology.
+
+## Two semantic models, one intended ontology
+
+The two owner-specific models use the same physical Lakehouse but remain
+independent. They share the physical calendar, represented by separate model
+tables. Counts below are **model tables**, not a promise that every table will
+become a usable ontology entity.
+
+| Model | Tables and relationships | Existing measures |
+| --- | --- | --- |
+| `GridAssets` — grid operations, `grid` namespace | 9 tables, 8 relationships: Substations, Transformers, Points of Delivery, Meters, Meter Registers, Meter Readings, Meter Reading Types, Reading Statuses, Date. | `Installed Capacity (kVA)`, `Points of Delivery`, `Transformers Older Than 40 Years`, `Interval Energy (kWh)` |
+| `WeatherConditions` — meteorology, `weather` namespace | 7 tables, 10 relationships: Weather Stations, Weather Forecast, Observation Types, Weather Observations, Weather Forecast Measures, Date, Run Date. The two date roles use the same physical calendar. | `Forecast Minimum (°C)`, `Forecast Error (°C)`, `Cold Days` |
+
+The diagrams show the **full checked-in semantic-model table and relationship
+scope**. Arrows run from a filtering dimension/parent to its related table;
+they are not proposed ontology relationship names or cardinality assertions.
+
+```mermaid
+flowchart LR
+  S[Substations] --> T[Transformers]
+  T --> P[Points of Delivery]
+  P --> M[Meters]
+  M --> R[Meter Registers]
+  R --> MR[Meter Readings]
+  RT[Meter Reading Types] --> MR
+  RS[Reading Statuses] --> MR
+  D[Date: interval start UTC] --> MR
+```
+
+```mermaid
+flowchart LR
+  S[Weather Stations] --> F[Weather Forecast]
+  S --> O[Weather Observations]
+  S --> FM[Weather Forecast Measures]
+  OT[Observation Types] --> O
+  OT --> FM
+  D[Date: valid / observation date] --> F
+  D --> O
+  D --> FM
+  RD[Run Date] --> F
+  RD --> FM
+```
+
+The intended ontology path crosses the models using
+`Substations[Nearest Weather Station ID]` → `Weather Stations[Weather Station ID]`,
+named `nearestTo` from `Substation` to `WeatherStation` in `grid`. It is not a
+relationship inside either semantic model. The intended `forecastFor` direction
+is `WeatherForecast` → `WeatherStation`; this differs from the weather
+diagram's filtering arrow. Namespaces, identity reconciliation, keys,
+relationship directions and bindings must be reviewed rather than assumed.
+
+The topology chain is not a pure star schema. For the planned metering
+inheritance demonstration, `MeterReading` is a base type with
+`IntervalMeterReading` and `AccumulationMeterReading` subclasses. Both derive
+from one reading table with a type discriminator; bind each subtype to suitable
+filtered source data and validate keys and counts. Inherited properties do not
+inherit bindings or ordinary relationships. Separately, `Equipment` may be a
+base for `Transformer` and `Meter`; shared `Owner` or `LastInspectionDate`
+properties need actual compatible source columns and per-entity bindings. The
+checked-in transformer and meter tables do not themselves contain `Owner`.
+
+## Generation, binding and the preview spike
+
+The [documented generation workflow](https://learn.microsoft.com/en-us/fabric/iq/ontology/how-to-generate-from-semantic-models)
+creates a new ontology from a semantic model, mapping tables to entity types,
+columns to properties, model relationships to relationship types and DAX
+measures to metrics. The metrics remain linked to the source model, not copied
+DAX; their host entity corresponds to the table hosting the measure. Review
+keys, bind relationship types and add time-series bindings manually. Adding a
+second model to an existing ontology is documented through the ontology agent.
+The [metrics documentation](https://learn.microsoft.com/en-us/fabric/iq/ontology/how-to-use-metrics)
+also describes refresh and permissions for resolving DAX.
+
+For this demo, deploy both Direct Lake models outside My workspace, generate
+from GridAssets, then ask the ontology agent in Act mode to add
+WeatherConditions while preserving existing entities and reconciling shared
+calendar concepts. Review the proposed changes before relying on them. Read
+and Build permissions are required for each model. Check the
+[troubleshooting guidance](https://learn.microsoft.com/en-us/fabric/iq/ontology/resources-troubleshooting)
+for model visibility, Direct Lake and backing-workspace access requirements.
+
+```text
+Use the GridAssets and WeatherConditions semantic models in this workspace.
+Preserve the existing GridAssets entities and relationships. Add the
+WeatherConditions entities and measures, reconcile the shared calendar
+carefully, and do not create unintended duplicate entities. Propose nearestTo
+from Substation to WeatherStation using the station key. Summarize entity,
+relationship, metric and binding changes for review.
+```
+
+The prompt is untested. In the target workspace, verify model refresh and
+representative DAX results first; then inspect the ontology's generated entity
+keys, metric host and source, relationship bindings, the two date roles,
+duplicate entities, and the `nearestTo` binding. Test the business questions,
+including propagation of station and date filters across models, and compare
+results with the underlying data. Check inheritance and subtype bindings
+separately. Adding Eventhouse time-series bindings and cross-source execution
+also require testing; semantic-model calendars do not filter Eventhouse.
+
+**Known graph limitation:** Microsoft's
+[graph documentation](https://learn.microsoft.com/en-us/fabric/iq/ontology/how-to-use-ontology-graph)
+explicitly says entities bound to semantic models are unsupported for graph
+projection; only eligible Lakehouse or mirrored-database Delta bindings are
+supported, and multiple backing tables are ineligible. A separate
+Lakehouse-bound graph design is therefore a possible follow-up, not a proven
+fallback or evidence that the two-model metric demonstration works in a graph.
+The [known data-agent issue](https://learn.microsoft.com/en-us/fabric/iq/ontology/resources-troubleshooting)
+also says a data agent does not work with an ontology using semantic-model
+bindings. Neither limitation is a result observed in this workspace.
+
+## Optional graph sketch
+
+If a separately validated Lakehouse-bound projection includes the required
+entities and relationships, this untested GQL sketch expresses the impact
+path. It does not evaluate a semantic-model metric. Verify eligibility, actual
+keys, labels, namespace prefixes and syntax before presenting it as working:
 
 ```gql
 MATCH (t:Transformer WHERE t.AssetId = 'TR-007')-[:supplies]->(p:PointOfDelivery)-[:hasMeter]->(m:Meter)
@@ -53,274 +221,21 @@ RETURN t.AssetId AS transformer, p.PodId AS pointOfDelivery, m.AssetId AS meter
 LIMIT 200
 ```
 
-This answers the impact question with a two-hop pattern and no joins. The syntax follows the [GQL quick reference](https://learn.microsoft.com/fabric/graph/gql-reference-abridged) (MATCH, inline WHERE, RETURN with AS, LIMIT). Node and edge labels get the namespace as a prefix in the graph, so copy the real label spelling from the graph model before publishing.
-
-## Second domain: weather, and what it adds
-
-A second semantic model needs a second domain: its own owner, its own tables, and a link back to the grid questions. I compared five candidates on the same criteria, using the ten reference diagrams as the source of table shapes.
-
-| Candidate | Link to the grid questions | Owner and namespace | Tables to add | Simplicity | Verdict |
-| --- | --- | --- | --- | --- | --- |
-| Weather | Direct. Competency question 3 already needs it, and forecasts add a “could we have known” angle | Meteorology, weather | 1 new (forecast) and a richer station table | Simple. Three stations, and the shapes come straight from the observation and forecast diagrams | Pick |
-| Customer and address | Medium. Answers “who is affected, by postal code”, not “why” | Customer service, customer | 3 (party, account, address) | Simple but static. Synthetic personal data still draws privacy questions in a public post | Runner-up, and a natural third namespace |
-| Metering and billing | Medium. Revenue at risk | Billing, billing | 5 or more (reading, reading type, status, tariff, charge) | Heavy. It is the earlier use case 2 | Defer |
-| Energy market | Weak. One bidding zone covers every substation, so prices do not explain any single transformer | Trading, market | 3 or more | Medium, and no join key to the grid | Reject for now |
-| Network topology | Strong, but the same owner as the grid | Grid operations, grid | 1 (element group) | Simple | Not a second domain. Extend semantic model 1 if you want it |
-
-**Why weather.** It is the only candidate where a question already in the use case cannot be answered from the grid tables alone. It has a different owner and refresh cadence. The Meter Management diagram already links a premise to a weather station, so the link is realistic and not invented for the demo.
-
-**Bias check.** Weather is the incumbent, because a WeatherStation entity already exists in the model, so I scored it against the runner-up on the same columns. Customer and address loses on analytical value: it adds counts and postal codes but no new cause. It would win if the audience cared more about customer impact than grid physics.
-
-**Where weather is weaker than it looks.** Three stations make a small model. Its best data is hourly series, and the generation flow does not create time series properties, so the second semantic model carries stations and forecasts while observations stay in the Eventhouse.
-
-**From the diagrams to tables**
-
-| Diagram | Demo table | Kept | Dropped |
-| --- | --- | --- | --- |
-| Weather Station, Climate Zone | weather\_stations | Station id, name, coordinates, elevation, climate zone code, owner, last inspection date | ICAO code and the station-to-observation cross-reference |
-| Weather Forecast, Forecast Observation | weather\_forecast | Forecast id, station, valid date, lead days, run date, forecast minimum | Model and model run entities, probability, spatial grid and point. One model only |
-| Weather Measure Daily | weather\_forecast.observed\_min\_c | The observed daily minimum, written onto the forecast row once the day has passed, so forecast error is a plain measure | The observation type hierarchy and the unit table. Hourly observations stay in the Eventhouse |
-| Premise to Weather Station link (Meter Management) | substations.nearest\_station\_id | The link itself | Moved from premise to substation, so six substations map onto three stations and the graph stays readable |
-
-## Two semantic models, one ontology
-
-Split the lakehouse by owner. Both semantic models are Direct Lake over lakehouse tables, each small enough to read on one screen, and they share no table.
-
-|  | Semantic model 1: GridAssets | Semantic model 2: WeatherConditions |
-| --- | --- | --- |
-| Namespace in the ontology | grid | weather |
-| Tables | substations, transformers, points\_of\_delivery, meters | weather\_stations, weather\_forecast |
-| Relationships in the model | substations to transformers, transformers to points\_of\_delivery, points\_of\_delivery to meters | weather\_stations to weather\_forecast |
-| Measures (become ontology metrics) | Installed capacity (kVA), Points of delivery, Transformers older than 40 years | Forecast minimum (°C), Forecast error (°C), Cold days (observed minimum below −10 °C) |
-| Deliberately not in the model | Load series, which stay in the Eventhouse | Hourly observations, which stay in the Eventhouse |
-
-**Logical data model: GridAssets**
-
-*Diagram: GridAssets: substation to meter in four tables, one key leaves the model (GridAssets logical data model, 4 tables, 3 relationships and 1 cross-model key)*
-
-+ Semantic model 1 · namespace grid · Direct Lake over the lakehouse
-+ PK
-  + FK · nearest\_station\_id
-  + name
-  + latitude
-  + longitude
-  + owner
-  + substations
-+ PK
-  + FK · substation\_id
-  + manufacturer
-  + rated\_kva
-  + commissioning\_date
-  + owner
-  + last\_inspection\_date
-  + transformers
-+ PK · FK · transformer\_id · segment
-  + points\_of\_delivery
-+ PK · meter\_id
-  + FK · pod\_id
-  + manufacturer
-  + meter\_type
-  + commissioning\_date
-  + owner
-  + last\_inspection\_date
-  + meters
-+ PK · station\_id
-  + weather\_stations
-+ Lives in WeatherConditions
-+ PK primary key, FK foreign key · exactly one · zero or many · key points into another model
-+ substations — transformers, PK, points\_of\_delivery, PK: hasTransformer · 1 · 0..\* · supplies · 1 · 0..\* · pod\_id · substation\_id · transformer\_id
-+ PK — meters: hasMeter · 1 · 0..\* · annual\_kwh
-+ PK — weather\_stations: nearestTo · 0..\* · 1 · last\_inspection\_date
-
-Each table becomes one entity type in the ontology: Substation, Transformer, PointOfDelivery and Meter. A substation has zero or more transformers, a transformer supplies zero or more points of delivery, and a point of delivery has zero or more meters. nearest\_station\_id is the only key that leaves the model.
-
-**Logical data model: WeatherConditions**
-
-*Diagram: WeatherConditions: forecasts hang off stations, and substations point in (WeatherConditions logical data model, 2 tables, 1 relationship and 1 cross-model key)*
-
-+ Semantic model 2 · namespace weather · Direct Lake over the lakehouse
-+ PK · substation\_id · FK · nearest\_station\_id
-  + substations
-+ Lives in GridAssets
-+ PK
-  + name
-  + latitude
-  + longitude
-  + elevation\_m
-  + climate\_zone\_cd
-  + owner
-  + last\_inspection\_date
-  + weather\_stations
-+ PK
-  + FK · station\_id
-  + run\_date
-  + valid\_date
-  + lead\_days
-  + forecast\_min\_c
-  + observed\_min\_c
-  + weather\_forecast
-+ PK primary key, FK foreign key · exactly one · zero or many · key points into another model
-+ weather\_stations — weather\_forecast, PK: forecastFor · 1 · 0..\* · forecast\_id · station\_id
-+ PK — PK: nearestTo · 0..\* · 1
-
-weather\_stations becomes WeatherStation and weather\_forecast becomes WeatherForecast. forecastFor runs from the forecast to its station and nearestTo from the substation, so one station serves many forecasts and many substations.
-
-**The link between them.** substations.nearest\_station\_id points into a table that lives in the other model. Neither semantic model can hold that relationship, because a model relationship needs both tables. The ontology can: nearestTo runs from Substation to WeatherStation, belongs to the grid namespace, and binds to the substations table. That one relationship type is what makes this a single ontology and not two models side by side.
-
-**What the ontology adds that neither model has.** Equipment inheritance, the shared Owner property, namespaces, the cross-domain relationship and the two time series bindings. A semantic model gives tables, relationships and measures. The modeling constructs this article is about come on top.
-
-**Questions only the combination answers**
-
-- Which transformers sit behind a substation whose nearest station forecast a minimum below −8 °C within three days, and how many points of delivery depend on them?
-- On the cold snap days, how far off was the two-day forecast at the station nearest to TR-007?
-- Which station has the largest forecast error, and which substations and transformers lean on it?
-
-Each one crosses nearestTo, so neither semantic model answers it alone.
-
-## Where the ontology binds
-
-This open question decides the shape of the article, because the documented facts pull in two directions.
-
-**What the docs settle**
-
-- Generation needs a published semantic model outside My workspace, with visible tables and defined relationships ([troubleshooting](https://learn.microsoft.com/en-us/fabric/iq/ontology/resources-troubleshooting)).
-- Data bindings need Direct Lake mode with inbound public access on the backing lakehouse workspace. Import and DirectQuery give definitions only ([training module](https://learn.microsoft.com/en-gb/training/modules/fabric-prepare-semantic-layer/5-enterprise-ontology)).
-- Generation creates entity types, properties, relationship types and metrics from measures. It does not create time series properties or relationship bindings, keys need review, and the page does not mention namespaces ([how-to](https://learn.microsoft.com/en-us/fabric/iq/ontology/how-to-generate-from-semantic-models)).
-- Generate Ontology creates a new ontology item. A second semantic model can be added to an existing ontology only through the ontology agent, which reconciles overlapping tables and can create relationships across models ([concepts](https://learn.microsoft.com/en-us/fabric/iq/ontology/concepts-generate)).
-- Read and Build permission is needed on every semantic model.
-- Known issue: the data agent does not work with an ontology that uses semantic models for binding.
-
-**Three paths**
-
-| Path | How | Graph and GQL | Data agent | DAX measures as metrics | Verdict |
-| --- | --- | --- | --- | --- | --- |
-| A. Semantic-model bound | Generate from model 1, add model 2 with the ontology agent | Unclear. The graph takes only Delta tables from lakehouses or mirrored databases, and the docs do not say what a generated binding points at | Known issue | Yes | Primary path if the spike passes |
-| B. Lakehouse bound | Hand-built entity types bound to the Delta tables, as the rest of this doc assumes. The semantic models serve BI only | Works | Not affected by the issue | No | Fallback. Loses the claim that two models link to one ontology |
-| C. Generate, then rebind | Generate for the definitions, then rebind key entity types to the lakehouse tables | Possible, if rebinding is allowed | Unverified | Unverified | Try only if A fails the graph test |
-
-**What the docs leave open (the spike)**
-
-1. What does a generated entity binding point at, the semantic model or the backing Delta table? The Direct Lake requirement hints at the table. The Read and Build permission and the data agent issue hint at the model. The graph settles it: check whether the generated entity types appear in the graph model.
-2. Can a generated entity also take an Eventhouse time series binding, and does that count as a second backing table for the graph?
-3. Can nearestTo bind across the tables of the two models?
-4. Assign namespaces, inheritance and the shared property after the second model is added, since the generation pages do not mention them. Check that they survive.
-
-**Agent prompt for the second model** (untested draft, adapted from the pattern in the docs)
-
-```text
-Use the GridAssets and WeatherConditions semantic models in this workspace.
-Keep Substation, Transformer, PointOfDelivery and Meter bound to GridAssets.
-Keep WeatherStation and WeatherForecast bound to WeatherConditions.
-Name entity types in singular PascalCase. Preserve the existing entity types
-and relationships and don't create duplicate entities. Add a relationship
-named nearestTo from Substation to WeatherStation. Apply the changes and
-summarize the entity types, relationships and measure bindings.
-```
-
-**Recommendation.** Build both semantic models first (about an hour, since the data is synthetic and tiny), generate from the first, add the second with the prompt above, then look at one entity’s binding and at the graph before writing anything. If the graph lists the generated entity types, everything in this doc stands. If it does not, keep the two semantic models as the lead story, retitle the post (for example, Two semantic models, one ontology: modeling a power grid in Fabric IQ), and move the GQL query to a follow-up built on path B, where it works today. I would rather retitle than hide the limit. The agent is used for one step only, which does not reopen the agents topic: post 2 stays about letting the agent draft a whole model.
-
-## Modeling decisions
-
-Each construct is a decision with a reason, and the article earns its value by stating that reason. Eight decisions carry the model.
-
-| Decision | Choice in GridImpact | Why | Constraint from the docs |
-| --- | --- | --- | --- |
-| Readings | Load and weather observations are time series properties of Transformer and WeatherStation, not entities | A reading measures something and has no identity of its own. Entities for 28,800 readings would bury the 10 transformers. | Time series binding needs a timestamp column. The graph converts time series types to their base type. |
-| Delivery point and meter | PointOfDelivery and Meter are separate entities linked by hasMeter | A delivery point outlives its meters, as meter exchanges show. The German market also separates market location and metering location. | Relationship binding links one column in each source table. |
-| Equipment hierarchy | Equipment is the base of Transformer and Meter and carries AssetId, Manufacturer and CommissioningDate | Both are physical assets, so “everything older than 40 years” becomes one question. | One parent per type. Derived types inherit properties but not bindings. Inherited properties cannot be removed or retyped. |
-| Cross-cutting attributes | Owner and LastInspectionDate are shared properties used by Equipment, Substation and WeatherStation | Substation and WeatherStation are not equipment, so inheritance would be wrong. Is-a means inheritance; the same attribute on unrelated types means a shared property. | Shared property names are unique per ontology. Bindings stay local to each entity type. |
-| Namespaces | `grid` (Equipment, Substation, Transformer, PointOfDelivery, Meter), `weather` (WeatherStation, WeatherForecast) | One namespace per semantic model and owning team: grid operations and meteorology. The weather namespace stays independent of grid, and the nearestTo relationship that links them belongs to grid. | Each concept belongs to exactly one namespace. The prefix appears on graph labels. |
-| Relationship names | hasTransformer, supplies, hasMeter, nearestTo, forecastFor, each read as origin, verb, target | “Transformer supplies PointOfDelivery” is a sentence, and direction drives the GQL patterns. | Names must be unique and source data must be in OneLake. Cardinality is not documented, so state it in the description. |
-| Keys | Readable string IDs such as TR-007 and SUB-03 | They are legible in query results and keep the generator deterministic. | A key must be string or integer. Entities need a key to enter the graph. |
-| Graph projection | Materialize only the types and relationships with lakehouse Delta bindings. Whether semantic-model-bound types qualify is the first spike item | The graph answers topology questions. Series stay in the Eventhouse and are queried with KQL. | The graph takes only Delta tables from lakehouses or mirrored databases. Entities with several backing tables are ineligible. |
-
-Readings, delivery point and meter, and cross-cutting attributes are judgment calls. The post should show the alternative for each and say why it lost.
-
-## Feature map for use case 1
-
-Every in-scope feature lands on a concrete artifact, in the order the article builds them. All of these pages are marked preview.
-
-**Storage decision.** Master data goes to a Lakehouse, because the graph accepts only Delta tables from lakehouses or mirrored databases. Series data goes to an Eventhouse, a documented binding source that keeps later posts on the same tables. A Lakehouse also binds as time series, so the model shape would not change. Both semantic models read these same Delta tables in Direct Lake mode; the section “Where the ontology binds” covers what that does to the graph.
-
-**Test first.** An entity with a Lakehouse binding and an Eventhouse time series binding may count as having multiple backing tables, which the graph page marks ineligible. Run that spike before writing anything.
-
-| Move | Feature (docs) | Artifact in the demo | What the docs say that matters |
-| --- | --- | --- | --- |
-| 1 Model | [Entity types](https://learn.microsoft.com/en-us/fabric/iq/ontology/how-to-create-entity-types) | Equipment, Substation, Transformer, PointOfDelivery, Meter, WeatherStation, WeatherForecast | Keys must be string or integer. Property types are limited to integer, boolean, datetime, double, string. New upstream rows need a manual refresh. Naming rules are not documented. |
-| 1 Model | [Relationship types](https://learn.microsoft.com/en-us/fabric/iq/ontology/how-to-create-relationship-types) | hasTransformer, supplies, hasMeter, nearestTo, forecastFor | Directed from origin to target. Names must be unique, source data must be in OneLake, cardinality is not documented. |
-| 1 Model | [Namespaces](https://learn.microsoft.com/en-us/fabric/iq/ontology/how-to-use-namespaces) | `grid` (Equipment, Substation, Transformer, PointOfDelivery, Meter), `weather` (WeatherStation, WeatherForecast) | Each concept lives in exactly one namespace. The Default namespace cannot be deleted. The prefix appears in graph labels. |
-| 1 Model | [Inheritance](https://learn.microsoft.com/en-us/fabric/iq/ontology/how-to-use-inheritance) | Equipment as base of Transformer and Meter (AssetId, Manufacturer, CommissioningDate) | One parent per type. Bindings are not inherited, so each derived type binds its own table. This page allows polymorphic queries over the base and its direct children, while another preview page says they are unsupported. Test it. |
-| 1 Model | [Shared properties](https://learn.microsoft.com/en-us/fabric/iq/ontology/how-to-reuse-properties) | `Owner` and `LastInspectionDate`, used by Equipment, Substation and WeatherStation | Bindings stay local to each entity type; the shared property stays unbound. Overrides show a provenance badge. The Configure page labels each property Local, Inherited or Shared. |
-| 1 Model | [View ontology details](https://learn.microsoft.com/en-us/fabric/iq/ontology/how-to-view-ontology-details) | Screenshots of the Full ontology, Lineage and Relationship views, plus an entity’s Configure and Instances tabs | Instances appear only after binding. The page names three canvas views and two detail tabs, no separate graph view. |
-| 1 Model | [Generate from semantic models, with a second model added through the ontology agent](https://learn.microsoft.com/en-us/fabric/iq/ontology/how-to-generate-from-semantic-models) | GridAssets and WeatherConditions, both Direct Lake over the lakehouse, joined by the nearestTo relationship | Bindings need Direct Lake. Generate Ontology creates a new ontology, so the second model comes through the agent. Time series, relationship bindings and namespaces are manual. The data agent has a known issue with semantic-model bindings. |
-| 2 Bind | [Bind data, static and time series](https://learn.microsoft.com/en-us/fabric/iq/ontology/how-to-bind-data) | Lakehouse Delta tables for master data; Eventhouse tables `transformer_load` and `weather_observation` with their timestamp column | Timestamp column must be datetime, date or timestamp. A second source links to the primary through a common column. Source data is not copied. |
-| 3 Query | [Graph and GQL](https://learn.microsoft.com/en-us/fabric/iq/ontology/how-to-use-ontology-graph) | Graph model materialized from the Lakehouse-backed entity types and relationships; the GQL query above | Opt-in; loading takes minutes to hours. Delta tables from lakehouses or mirrored databases only. Multi-table entities ineligible. Derived types include inherited properties. The page itself shows no GQL. |
-| 4 Export | [Export](https://learn.microsoft.com/en-us/fabric/iq/ontology/how-to-import-export#export-an-ontology) | `gridimpact.ttl` committed to a repository next to the data generator | Turtle or RDF/XML only. An empty ontology cannot be exported. The round trip is not lossless, and `rdfs:label` uses the entity type name. |
-
-Source pages were read as retrieved copies dated 2026-09-19 to 2026-12-20, plus one Microsoft Learn training module for the Direct Lake requirement. Preview documentation changes quickly, so recheck each caveat before publishing.
-
-## Article outline and scope
-
-The post stays focused if it tells one modeling story in about 1,200 words, with eight to ten screenshots and a single GQL query.
-
-1. **The question (\~100 words).** A network is a graph with measurements attached. “Which points of delivery lose supply if this transformer fails?” is the competency question the model must answer.
-2. **Entities and keys (\~150).** Seven types, readable string keys, and why PointOfDelivery and Meter are separate.
-3. **Inheritance and shared properties (\~200).** Equipment as is-a, Owner as a shared property, and what is not inherited. Screenshot: the Lineage view.
-4. **Relationships and namespaces (\~200).** Names read from origin to target, ownership-based namespaces, and the prefix that shows up later in the graph. Screenshot: the Full ontology view.
-5. **Binding (\~150).** Lakehouse for master data, two semantic models over it, Eventhouse for load and weather, readings as properties and not entities.
-6. **Graph and GQL (\~250).** Materialize the subgraph, run the impact query, show the result and what the graph leaves out.
-7. **Export (\~50).** The Turtle file in the repository, and what a round trip loses.
-8. **Where it bent (\~100).** Manual refresh, ineligible entities, documentation gaps.
-
-**Cut order if it runs long:** shared properties, view-details screenshots, export. The decisions table and the GQL query are the payoff and stay.
-
-**Spike before writing (about half a day, including the two semantic models):**
-
-1. Build both semantic models in Direct Lake mode, generate the ontology from the first, add the second with the ontology agent, then check one entity’s binding source and whether the graph model lists the generated entity types.
-2. Bind one entity to a Lakehouse table and an Eventhouse series, then try to materialize the graph.
-3. Check that Transformer and Meter nodes carry the inherited Equipment properties, and whether a query on Equipment returns derived instances.
-4. Read the real node and edge label spelling in the graph model, since namespaces prefix them and the GQL query depends on it.
-
-Publish the data generator script, the data dictionary and the Turtle file in one repository with the post, since follow-up posts build on them.
-
-## Series roadmap
-
-Each follow-up reuses the same ontology, data generator and Turtle file, so every post makes the next one cheaper to write.
-
-| Post | Theme | Features (docs) | Builds on |
-| --- | --- | --- | --- |
-| 1 | Model it (this post) | Entity types, relationship types, namespaces, inheritance, shared properties, view details, binding, graph and GQL, export | Creates `GridImpact`, the data generator and `gridimpact.ttl` |
-| 2 | Let an agent draft it | [Ontology agent](https://learn.microsoft.com/en-us/fabric/iq/ontology/how-to-use-ontology-agent), [Version history](https://learn.microsoft.com/en-us/fabric/iq/ontology/how-to-use-version-history) | Compares the agent’s draft with the hand-built model from post 1. Version history is the only undo for agent changes. |
-| 3 | Ask it | [Agent integration](https://learn.microsoft.com/en-us/fabric/iq/ontology/concepts-agent-integration), [data agent setup](https://learn.microsoft.com/en-us/fabric/iq/ontology/how-to-create-data-agent), [Business rules](https://learn.microsoft.com/en-us/fabric/iq/ontology/how-to-use-rules) | Graph and bindings from post 1. Rules are descriptive only, so they serve as agent grounding, not alerting. |
-| 4 | Bring a vocabulary in | [Import](https://learn.microsoft.com/en-us/fabric/iq/ontology/how-to-import-export#import-an-ontology) | The Turtle file from post 1. Import works only into an empty ontology. |
-| 5 | Watch it live | [Real-Time Dashboard](https://learn.microsoft.com/en-us/fabric/real-time-intelligence/dashboard-supported-data-sources) | `transformer_load` and `weather_observation` in the Eventhouse. Not an ontology feature, so keep it short. |
-| Later | Same pattern, new domain | Market communication tracker, meter-to-cash check | Namespaces and shared properties from post 1 |
-
-End each post by naming the next one and linking the repository, so readers can start anywhere.
-
-## Honest opinion
-
-Narrowing to data modeling fixes the main risk I flagged: the post is now about decisions and their reasons, not a tour of fifteen features. The series idea works only if post 1 stands on its own.
-
-**What is strong**
-
-- A distribution network is a graph with time series attached, so every construct earns its place instead of being demonstrated for its own sake.
-- Competency questions give readers a test for whether a model is good, which generic tutorials skip.
-- The graph page shows no GQL at all, so a working impact query fills a real gap in the documentation.
-- Your modeling background shows in the decisions table, which tutorials with freezers and stores cannot offer.
-
-**What worries me**
-
-- **Generic competition.** Other ontology introductions exist. If the post only lists constructs, it adds little; the reasons and the rejected alternatives are the content.
-- **The graph and time series combination is the biggest unknown.** If an entity with two backing sources is ineligible for the graph, the model shape changes. The spike decides this.
-- **Preview drift.** The docs appear to disagree on polymorphic queries and are silent on cardinality and naming rules. Screenshots may be stale within weeks.
-- **Series risk.** Compounding needs post 1 to be useful alone. Later posts should not assume readers saw earlier ones.
-
-**What I would do**
-
-1. Publish post 1 as scoped, ending with the name of post 2 and the repository link.
-2. Put the generator, data dictionary and Turtle file in a public repository from day one.
-3. If the graph rejects a multi-source entity, say so in the post and show the workaround.
-4. Keep your agentic RAG article for the architecture, and link the two so it can point back to this model.
-
-Rough effort, my estimate: about a day and a half including the spike.
+## Article outline and follow-ups
+
+1. Introduce the grid-impact questions and their source contracts.
+2. Show the two full model scopes, owners, date roles and data provenance.
+3. Generate from GridAssets and add WeatherConditions; inspect metrics and
+   manually review keys and bindings, including `nearestTo`.
+4. Explain entity identity, inheritance and shared-property choices, including
+   the distinction between meter readings and Eventhouse telemetry.
+5. Demonstrate only questions whose results and filter propagation have been
+   validated; explain the explicit Eventhouse integration and power factor.
+6. Describe preview limitations and, if validated separately, explore a
+   Lakehouse-bound graph or ontology export to Turtle.
+
+A later article can explore the ontology agent, rules, data-agent integration
+once the known issue is resolved, import/export, or Eventhouse dashboards. A
+Turtle export and a working graph are planned artifacts, not files currently in
+this repository. Recheck preview documentation and record actual test results
+before publication.
