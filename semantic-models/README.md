@@ -60,9 +60,27 @@ The semantic models deliberately do not try to define ontology-only features:
   Bind and validate each subtype separately using suitable filtered source data.
   Inherited properties do not bring bindings or regular relationships with them.
 
-`Interval Energy (kWh)` sums measured and estimated interval consumption only;
-cumulative register snapshots are not additive. Missing or invalid intervals
-have no value and may prevent reconciliation with cumulative snapshots.
+`Interval Energy (kWh)` sums measured and estimated interval consumption only
+for the sampled meters, not all customers or transformer load. Missing or
+invalid intervals are excluded and may prevent full reconciliation with
+cumulative snapshots; snapshots are not additive consumption.
+
+For example, consider these hypothetical readings from one sampled register
+on a UTC day:
+
+| Reading type | Status | Value (kWh) | Contribution |
+| --- | --- | ---: | ---: |
+| INTERVAL | M (measured) | 1.0 | 1.0 |
+| INTERVAL | E (estimated) | 0.8 | 0.8 |
+| INTERVAL | I (invalid) | blank | excluded |
+| INTERVAL | N (missing) | blank | excluded |
+| ACCUMULATION | M (measured) | 100.0 | excluded |
+
+The interval total is 1.8 kWh, not 101.8 kWh. A missing interval
+can also be an absent row; neither it nor an invalid row is imputed.
+These example intervals belong to the day of their UTC start, including an
+interval ending at midnight the next day. Snapshot values are register states,
+not interval consumption.
 
 The new weather facts contain mixed units, so filter by observation type before
 interpreting values. The separate legacy forecast table retains its original
@@ -152,10 +170,23 @@ cross-source analysis needs an explicit supported query or integration.
 There is no separate time-of-day dimension because the current questions do
 not require one.
 
-The transformer-age measure uses `TODAY()` as its as-of date, not the selected
-calendar date. The GridAssets entity chain represents topology rather than a
-pure star schema. For overload examples, the generator assumes power factor
-0.9 and divides kW by `rated kVA * 0.9`.
+The transformer-age measure uses `TODAY()` as its as-of date at evaluation, not
+the selected calendar or scenario date. It counts distinct transformer IDs with
+a nonblank commissioning date **strictly before** `EDATE(TODAY(), -480)`.
+For example, if today is 2026-12-23, the cutoff is 1986-12-23:
+
+| Commissioning date | Included? |
+| --- | --- |
+| 1986-12-22 | Yes |
+| 1986-12-23 (exactly 40 years) | No |
+| 1986-12-24 | No |
+| blank | No; age is unknown |
+
+`EDATE` defines the cutoff, including its month-end behavior. This is not a
+historical as-of measure; one would need a separately designed date strategy,
+not a Date slicer applied to this measure. The GridAssets entity chain
+represents topology rather than a pure star schema. For overload examples, the
+generator assumes power factor 0.9 and divides kW by `rated kVA * 0.9`.
 
 ### Post-deployment checks
 
@@ -207,6 +238,50 @@ not executed against a deployed model in this environment. A different seed,
 date, deployment, or model context may give different values; check source
 data and model metadata before interpreting discrepancies. Record actual
 results and validate the model and ontology bindings in the target workspace.
+
+For the current age measure, inspect blank dates and dates within one day of
+today's cutoff (this returns no rows if the deployed data has none):
+
+```dax
+EVALUATE
+VAR Cutoff = EDATE(TODAY(), -480)
+RETURN
+    SELECTCOLUMNS(
+        FILTER(
+            ALL(Transformers),
+            ISBLANK(Transformers[Commissioning Date])
+                || (Transformers[Commissioning Date] >= Cutoff - 1
+                    && Transformers[Commissioning Date] <= Cutoff + 1)
+        ),
+        "Asset", Transformers[Asset ID],
+        "Commissioned", Transformers[Commissioning Date],
+        "As Of", TODAY(),
+        "Cutoff", Cutoff,
+        "Age Count", CALCULATE([Transformers Older Than 40 Years])
+    )
+```
+
+For unique asset IDs, a nonblank date before the cutoff should produce 1;
+the cutoff date, later dates and blanks should produce BLANK (or zero when
+displayed as such). Test the example dates above in a suitable isolated test
+model if they are absent; do not modify production data just to test.
+
+With no Date filter, inspect the reading categories represented in the model:
+
+```dax
+EVALUATE
+SUMMARIZECOLUMNS(
+    'Meter Readings'[Reading Type ID],
+    'Meter Readings'[Status ID],
+    "Rows", COUNTROWS('Meter Readings'),
+    "Interval Energy", [Interval Energy (kWh)]
+)
+```
+
+Only INTERVAL/M and INTERVAL/E groups can contribute energy. The other
+groups should return BLANK; absent categories produce no row. Compare the
+included groups to their source values, and use the earlier Date-filtered
+query to check the midnight boundary. The query covers sampled registers only.
 
 In WeatherConditions, confirm that valid date 2026-12-17 and run date
 2026-12-15 select the three station forecasts at lead 2, and that selecting
