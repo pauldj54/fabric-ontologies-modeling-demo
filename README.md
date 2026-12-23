@@ -140,3 +140,10 @@ workspace and `GridImpactLakehouse` item; change them when deploying elsewhere.
 The Eventhouse series are intentionally excluded. The [ontology article draft](docs/Fabric%20IQ%20ontology%20showcase%20article%20draft.md)
 maps the proposed business questions to their measures, entities and sources;
 the ontology and cross-model workflow still require Fabric validation.
+
+## Agent-ready issue queue
+
+A serial GitHub Actions workflow assigns the oldest open `agent-ready` issue
+to Copilot after a PR merges into `main`. Human review and merge are required
+before the next issue starts. See [setup, notifications, and recovery](docs/agent-ready-queue.md)
+before enabling the queue.
