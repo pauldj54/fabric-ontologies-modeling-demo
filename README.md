@@ -23,8 +23,10 @@ python -m scripts.load_gridimpact_data --workspace-id dba2ed84-46d3-49fa-a3b5-c2
 The loader discovers existing items named `GridImpactLakehouse` and
 `GridImpactEventhouse` (the KQL database) in that workspace. Override their names
 with `--lakehouse` and `--database`. It uses your Azure CLI session; credentials
-are never written to files. Master data uses explicit Spark types in the `dbo`
-schema. The temporary Livy session is stopped after the load.
+are never written to files. Master data uses explicit Spark types: eight grid
+tables go to `grid`, and `weather_stations` and `weather_forecast` go to
+`weather`. Schemas are created if needed; no load writes to `dbo`.
+The temporary Livy session is stopped after the load.
 
 Each run replaces the contents and schema of the ten named demo Lakehouse tables
 and replaces the two generated Eventhouse tables after staging. It also refreshes
@@ -36,7 +38,7 @@ resume after a Lakehouse load completed with the same CSVs.
 
 To load only the four new metering Lakehouse tables without replacing existing
 asset, weather, or Eventhouse data, use `--metering-only`. This still replaces
-the four metering tables and stages their CSVs under `Files/gridimpact`.
+the four metering tables in `grid` and stages their CSVs under `Files/gridimpact`.
 
 To create the three additional weather tables in the `weather` Lakehouse schema,
 use `--weather-only`. It does not replace existing tables: an identical table is
@@ -51,6 +53,69 @@ python scripts\generate_gridimpact_data.py --weather-only --weather-source-dir d
 This is a small demo load, not a production ingestion pipeline. The loader does
 not create Fabric workspace ontologies, semantic models, dashboards, or
 scheduled jobs.
+
+## Migrate an existing dbo deployment
+
+The CSV generator is storage-independent; its file names and data contract do
+not change. **Do not regenerate or reload data to migrate schemas:** the deployed
+weather data may differ from the locally generated snapshot.
+
+Pause all writers and scheduled loads for the entire migration. Inventory the
+workspace consumers and back up their definitions, including all semantic models,
+notebooks, pipelines, queries, reports, and ontology/graph bindings as applicable.
+Use a schema-enabled Lakehouse with active Fabric capacity and Azure CLI access.
+
+First copy and verify **every existing Delta table** in `dbo`, not just the demo
+loader's table list. `weather_stations` (the physical name of "weather stations")
+and `weather_forecast` go to `weather`; all other names go to `grid`, unchanged.
+Choose a new manifest path outside the repository in an existing directory:
+
+```powershell
+python -m scripts.migrate_gridimpact_schemas prepare --workspace-id <workspace-id> --manifest C:\migration\gridimpact.json
+```
+
+This leaves sources intact, rejects differing destination tables before copying,
+and preserves columns, row multiplicity, partitioning, and table properties.
+It creates independent Delta tables, not shortcuts; Delta table IDs and history
+are not carried over. An identical existing destination is reused. A failed
+prepare retains the sources and can be retried if no manifest was produced.
+Keep the successful manifest: it records table identities, versions, and metadata
+for exactly the original inventory. Never edit it or rerun prepare to widen the
+cleanup scope.
+
+Refresh the Lakehouse SQL analytics endpoint metadata and check that the new
+schema-qualified tables are queryable there. Spark/OneLake changes may be visible
+to Direct Lake before the SQL endpoint has synchronized. Use the endpoint's
+Refresh action or the Fabric
+[`refreshMetadata` API](https://learn.microsoft.com/rest/api/fabric/sqlendpoint/items/refresh-sql-endpoint-metadata),
+wait for completion, and inspect every table status for failures.
+
+Next deploy the updated [semantic model definitions](semantic-models/README.md)
+to the **existing model items**, preserving their IDs and any live-only changes.
+Inspect every semantic model in the workspace, not only the two checked-in
+models. Rewire any additional affected consumers, including direct table/path
+bindings in ontologies and graphs. Model-backed bindings can retain their model,
+table, and column identities. Refresh/reframe and query all affected models,
+check other consumers, and confirm no active consumer still uses the old tables.
+Keep writers paused; do not run the loader between prepare and cleanup.
+
+Only after those checks succeed, explicitly attest to the cutover and remove the
+old sources:
+
+```powershell
+python -m scripts.migrate_gridimpact_schemas cleanup --workspace-id <workspace-id> --manifest C:\migration\gridimpact.json --downstream-verified
+```
+
+Cleanup validates all recorded identities/versions and exact source/destination
+data before dropping any table. It rejects changes since prepare, leaves any
+newly created `dbo` tables alone, retains the `dbo` schema, and can resume after
+partial cleanup. It does not discover or certify consumer rewiring for you:
+`--downstream-verified` is an operator attestation, not an automatic safety check.
+There is no cross-table transaction or writer lock; keeping writers paused is
+required. If cutover fails, retain `dbo` and restore consumer definitions from
+backup rather than running cleanup. After successful cleanup, refresh SQL
+endpoint metadata again to remove stale `dbo` catalog entries, verify consumers
+again, and resume writers using the updated loader.
 
 ## Semantic models
 

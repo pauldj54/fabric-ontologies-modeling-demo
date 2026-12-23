@@ -26,5 +26,5 @@ table 'Meter Registers'
 		mode: directLake
 		source
 			entityName: meter_registers
-			schemaName: dbo
+			schemaName: grid
 			expressionSource: 'GridAssets Lakehouse'

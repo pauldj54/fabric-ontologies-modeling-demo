@@ -5,8 +5,8 @@ models:
 
 | Model | Lakehouse tables | Model relationships | Ontology namespace |
 | --- | --- | --- | --- |
-| `GridAssets` | `substations`, `transformers`, `points_of_delivery`, `meters`, `meter_registers`, `meter_readings`, `meter_reading_types`, `reading_statuses` | Substations → Transformers → Points of Delivery → Meters → Registers → Readings; reading type and status → Readings | `grid` |
-| `WeatherConditions` | `dbo.weather_stations`, `dbo.weather_forecast`, `weather.observation_types`, `weather.weather_observations`, `weather.weather_forecast_measures` | Stations and Observation Types → Observations and Forecast Measures; Stations → existing Weather Forecast | `weather` |
+| `GridAssets` | `grid.substations`, `grid.transformers`, `grid.points_of_delivery`, `grid.meters`, `grid.meter_registers`, `grid.meter_readings`, `grid.meter_reading_types`, `grid.reading_statuses` | Substations → Transformers → Points of Delivery → Meters → Registers → Readings; reading type and status → Readings | `grid` |
+| `WeatherConditions` | `weather.weather_stations`, `weather.weather_forecast`, `weather.observation_types`, `weather.weather_observations`, `weather.weather_forecast_measures` | Stations and Observation Types → Observations and Forecast Measures; Stations → existing Weather Forecast | `weather` |
 
 Each model is a Fabric semantic model item folder with TMDL under
 `<Name>.SemanticModel/definition`. The definitions are local source artifacts;
@@ -21,6 +21,14 @@ values if deploying to another workspace or Lakehouse. The shared Lakehouse
 expression builds the OneLake path from those parameters. Deploy the model
 definition to a workspace outside My workspace to use it with ontology
 generation. No credentials are committed in this repository.
+
+For an existing deployment, follow the repository's
+[schema migration procedure](../README.md#migrate-an-existing-dbo-deployment):
+copy tables before deploying the schema changes, update existing model items
+without changing their IDs, and verify refresh and queries before removing
+`dbo` sources. Only partition `schemaName` changes are needed; preserve live
+lineage tags, measures, relationships, and other metadata. Inventory all models
+in the workspace so models not represented in this folder are not missed.
 
 ## Ontology integration contract
 

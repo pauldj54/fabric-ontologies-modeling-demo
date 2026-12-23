@@ -50,5 +50,5 @@ table Substations
 		mode: directLake
 		source
 			entityName: substations
-			schemaName: dbo
+			schemaName: grid
 			expressionSource: 'GridAssets Lakehouse'

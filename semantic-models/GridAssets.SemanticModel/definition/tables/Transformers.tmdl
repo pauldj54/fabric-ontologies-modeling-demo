@@ -60,5 +60,5 @@ table Transformers
 		mode: directLake
 		source
 			entityName: transformers
-			schemaName: dbo
+			schemaName: grid
 			expressionSource: 'GridAssets Lakehouse'

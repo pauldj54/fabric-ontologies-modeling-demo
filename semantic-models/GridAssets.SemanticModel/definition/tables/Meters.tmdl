@@ -44,5 +44,5 @@ table Meters
 		mode: directLake
 		source
 			entityName: meters
-			schemaName: dbo
+			schemaName: grid
 			expressionSource: 'GridAssets Lakehouse'

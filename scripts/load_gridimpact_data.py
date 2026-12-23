@@ -74,6 +74,12 @@ WEATHER_SCHEMAS = {
 }
 
 
+def table_schema(table: str) -> str:
+    return "weather" if table in WEATHER_SCHEMAS or table in {
+        "weather_stations", "weather_forecast",
+    } else "grid"
+
+
 class Client:
     def __init__(self) -> None:
         self.tokens: dict[str, tuple[float, str]] = {}
@@ -187,10 +193,53 @@ def upload_csvs(
 def load_lakehouse(
     client: Client, workspace_id: str, lakehouse: dict, counts: dict[str, int],
     schemas: dict[str, str] | None = None,
-    target_schema: str = "dbo",
+    target_schema: str | None = None,
     preserve_existing: bool = False,
 ) -> None:
     schemas = MASTER_SCHEMAS if schemas is None else schemas
+    source_root = (
+        f"abfss://{workspace_id}@onelake.dfs.fabric.microsoft.com/"
+        f"{lakehouse['id']}/Files/gridimpact"
+    )
+    targets = {table: target_schema or table_schema(table) for table in schemas}
+    code = (
+        "import json\n"
+        f"schemas = {schemas!r}\n"
+        f"expected = {counts!r}\n"
+        f"targets = {targets!r}\n"
+        "frames = {}\n"
+        "results = {}\n"
+        "for table, schema in schemas.items():\n"
+        f"    source = {source_root!r} + '/' + table + '.csv'\n"
+        "    frame = (spark.read.option('header', True).option('mode', 'FAILFAST')"
+        ".schema(schema).csv(source))\n"
+        "    assert frame.count() == expected[table], table\n"
+        "    frames[table] = frame\n"
+        f"preserve_existing = {preserve_existing!r}\n"
+        "for schema in sorted(set(targets.values())):\n"
+        "    spark.sql('CREATE SCHEMA IF NOT EXISTS ' + schema)\n"
+        "for table, frame in frames.items():\n"
+        "    name = targets[table] + '.' + table\n"
+        "    if preserve_existing and spark.catalog.tableExists(name):\n"
+        "        existing = spark.table(name)\n"
+        "        if frame.schema != existing.schema or frame.exceptAll(existing).count() or existing.exceptAll(frame).count():\n"
+        "            raise RuntimeError('Existing table differs; refusing to replace ' + name)\n"
+        "    else:\n"
+        "        mode = 'errorifexists' if preserve_existing else 'overwrite'\n"
+        "        (frame.write.format('delta').mode(mode)"
+        ".option('overwriteSchema', 'true').saveAsTable(name))\n"
+        "    results[table] = spark.table(name).count()\n"
+        "    assert results[table] == expected[table], table\n"
+        "    assert frame.exceptAll(spark.table(name)).count() == 0, table\n"
+        "print(json.dumps(results, sort_keys=True))\n"
+    )
+    run_spark(client, workspace_id, lakehouse, code)
+
+
+def run_spark(
+    client: Client, workspace_id: str, lakehouse: dict, code: str,
+) -> str:
+    """Run one statement in an exclusive, temporary lakehouse Livy session."""
     base = (
         f"workspaces/{workspace_id}/lakehouses/{lakehouse['id']}"
         "/livyapi/versions/2023-12-01/sessions"
@@ -220,41 +269,6 @@ def load_lakehouse(
                 raise TimeoutError("Livy startup exceeded 30 minutes")
             time.sleep(20)
 
-        source_root = (
-            f"abfss://{workspace_id}@onelake.dfs.fabric.microsoft.com/"
-            f"{lakehouse['id']}/Files/gridimpact"
-        )
-        code = (
-            "import json\n"
-            f"schemas = {schemas!r}\n"
-            f"expected = {counts!r}\n"
-            "frames = {}\n"
-            "results = {}\n"
-            "for table, schema in schemas.items():\n"
-            f"    source = {source_root!r} + '/' + table + '.csv'\n"
-            "    frame = (spark.read.option('header', True).option('mode', 'FAILFAST')"
-            ".schema(schema).csv(source))\n"
-            "    assert frame.count() == expected[table], table\n"
-            "    frames[table] = frame\n"
-            f"target_schema = {target_schema!r}\n"
-            f"preserve_existing = {preserve_existing!r}\n"
-            "if target_schema != 'dbo':\n"
-            "    spark.sql('CREATE SCHEMA IF NOT EXISTS ' + target_schema)\n"
-            "for table, frame in frames.items():\n"
-            "    name = target_schema + '.' + table\n"
-            "    if preserve_existing and spark.catalog.tableExists(name):\n"
-            "        existing = spark.table(name)\n"
-            "        if frame.schema != existing.schema or frame.exceptAll(existing).count() or existing.exceptAll(frame).count():\n"
-            "            raise RuntimeError('Existing table differs; refusing to replace ' + name)\n"
-            "    else:\n"
-            "        mode = 'errorifexists' if preserve_existing else 'overwrite'\n"
-            "        (frame.write.format('delta').mode(mode)"
-            ".option('overwriteSchema', 'true').saveAsTable(name))\n"
-            "    results[table] = spark.table(name).count()\n"
-            "    assert results[table] == expected[table], table\n"
-            "    assert frame.exceptAll(spark.table(name)).count() == 0, table\n"
-            "print(json.dumps(results, sort_keys=True))\n"
-        )
         statement = client.fabric(
             "POST", session_path + "/statements", {"code": code, "kind": "pyspark"}
         )
@@ -270,7 +284,9 @@ def load_lakehouse(
         output = statement.get("output", {})
         if output.get("status") != "ok":
             raise RuntimeError(f"Lakehouse loading failed: {json.dumps(statement)}")
-        print(output.get("data", {}).get("text/plain", output), flush=True)
+        text = output.get("data", {}).get("text/plain", "")
+        print(text or output, flush=True)
+        return text
     finally:
         client.fabric("DELETE", session_path)
 

@@ -15,5 +15,5 @@ table 'Reading Statuses'
 		mode: directLake
 		source
 			entityName: reading_statuses
-			schemaName: dbo
+			schemaName: grid
 			expressionSource: 'GridAssets Lakehouse'
