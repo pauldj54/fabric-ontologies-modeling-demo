@@ -1,5 +1,8 @@
+import csv
 import re
 import unittest
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 
@@ -61,6 +64,7 @@ MODEL_MEASURES = {
     "WeatherConditions": {
         "Forecast Minimum (°C)",
         "Forecast Error (°C)",
+        "Signed Forecast Error (°C)",
         "Cold Days",
     },
 }
@@ -146,6 +150,7 @@ class SemanticModelDefinitionTests(unittest.TestCase):
             "WeatherConditions": (
                 "Weather Forecast",
                 "Forecast Error (°C)",
+                "Signed Forecast Error (°C)",
                 "Cold Days",
             ),
         }
@@ -209,6 +214,43 @@ class SemanticModelDefinitionTests(unittest.TestCase):
         content = (self.model_path("WeatherConditions") / "tables" / "Weather Forecast.tmdl").read_text(encoding="utf-8")
         self.assertIn("NOT ISBLANK('Weather Forecast'[Forecast Minimum Value (°C)])", content)
         self.assertIn("NOT ISBLANK('Weather Forecast'[Observed Minimum (°C)])", content)
+
+    def test_showcase_measure_definitions_and_source_examples(self):
+        grid = self.model_path("GridAssets") / "tables"
+        transformers = (grid / "Transformers.tmdl").read_text(encoding="utf-8")
+        points = (grid / "Points of Delivery.tmdl").read_text(encoding="utf-8")
+        weather = (self.model_path("WeatherConditions") / "tables" / "Weather Forecast.tmdl").read_text(encoding="utf-8")
+        self.assertIn("measure 'Installed Capacity (kVA)' = SUM(Transformers[Rated Capacity (kVA)])", transformers)
+        self.assertIn("measure 'Points of Delivery' = DISTINCTCOUNT('Points of Delivery'[Delivery Point ID])", points)
+        signed = weather.split("measure 'Signed Forecast Error (°C)'", 1)[1].split("\n\tmeasure ", 1)[0]
+        self.assertIn("KEEPFILTERS('Weather Forecast'[Lead Days] = 2)", signed)
+        self.assertIn("NOT ISBLANK('Weather Forecast'[Forecast Minimum Value (°C)])", signed)
+        self.assertIn("NOT ISBLANK('Weather Forecast'[Observed Minimum (°C)])", signed)
+        self.assertRegex(signed, r"\[Forecast Minimum Value \(°C\)\]\s*-\s*'Weather Forecast'\[Observed Minimum \(°C\)\]")
+        self.assertIn("AVERAGEX(", signed)
+        self.assertNotIn("ABS(", signed)
+
+        source = ROOT / "data" / "generated" / "gridimpact"
+        with (source / "transformers.csv").open(newline="", encoding="utf-8") as file:
+            assets = list(csv.DictReader(file))
+        with (source / "points_of_delivery.csv").open(newline="", encoding="utf-8") as file:
+            deliveries = list(csv.DictReader(file))
+        self.assertEqual(sum(int(row["RatedKva"]) for row in assets), 4240)
+        self.assertEqual(len({row["PodId"] for row in deliveries}), 1000)
+        self.assertEqual(sum(int(row["RatedKva"]) for row in assets if row["AssetId"] == "TR-007"), 400)
+        self.assertEqual(len({row["PodId"] for row in deliveries if row["TransformerId"] == "TR-007"}), 100)
+        cutoff = date(1986, 12, 22)
+        self.assertEqual(sum(bool(row["CommissioningDate"]) and date.fromisoformat(row["CommissioningDate"]) < cutoff for row in assets), 3)
+        self.assertEqual([d is not None and d < cutoff for d in (date(1986, 12, 21), cutoff, date(1986, 12, 23), None)], [True, False, False, False])
+
+        for forecast_path in (source / "weather_forecast.csv", ROOT / "data" / "weather-workspace-source" / "weather_forecast.csv"):
+            with forecast_path.open(newline="", encoding="utf-8") as file:
+                forecasts = list(csv.DictReader(file))
+            selected = [row for row in forecasts if row["ValidDate"] == "2026-12-17" and row["LeadDays"] == "2"]
+            errors = {row["WeatherStationId"]: Decimal(row["ForecastMinC"]) - Decimal(row["ObservedMinC"]) for row in selected}
+            self.assertEqual(errors, {"WX-01": Decimal("4.34"), "WX-02": Decimal("4.32"), "WX-03": Decimal("4.40")})
+            self.assertTrue(all(row["RunDate"] == "2026-12-15" for row in selected))
+            self.assertEqual(len(selected), 3)
 
     def test_relationships_use_the_expected_many_to_one_keys(self):
         for model_name, relationships in MODEL_RELATIONSHIPS.items():

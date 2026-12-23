@@ -21,6 +21,23 @@ table 'Weather Forecast'
 			```
 		formatString: 0.0 "°C"
 
+	/// Mean signed forecast minus observed daily minimum at lead two, excluding missing values.
+	measure 'Signed Forecast Error (°C)' = ```
+			CALCULATE(
+				AVERAGEX(
+					FILTER(
+						'Weather Forecast',
+						NOT ISBLANK('Weather Forecast'[Forecast Minimum Value (°C)])
+							&& NOT ISBLANK('Weather Forecast'[Observed Minimum (°C)])
+					),
+					'Weather Forecast'[Forecast Minimum Value (°C)]
+						- 'Weather Forecast'[Observed Minimum (°C)]
+				),
+				KEEPFILTERS('Weather Forecast'[Lead Days] = 2)
+			)
+			```
+		formatString: 0.0 "°C"
+
 	/// Count of distinct station and valid-date pairs colder than -10 °C.
 	measure 'Cold Days' = ```
 			COALESCE(
