@@ -60,5 +60,5 @@ table 'Meter Readings'
 		mode: directLake
 		source
 			entityName: meter_readings
-			schemaName: dbo
+			schemaName: grid
 			expressionSource: 'GridAssets Lakehouse'

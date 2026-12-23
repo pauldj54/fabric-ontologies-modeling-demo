@@ -1,3 +1,4 @@
+import ast
 import unittest
 import tempfile
 from pathlib import Path
@@ -11,6 +12,22 @@ from scripts.generate_gridimpact_data import TABLE_FIELDS
 
 
 class GridImpactLoaderTests(unittest.TestCase):
+    def test_load_routes_master_metering_and_weather_tables_to_domain_schemas(self):
+        for schemas in (MASTER_SCHEMAS, {name: MASTER_SCHEMAS[name] for name in METERING_TABLES},
+                        WEATHER_SCHEMAS):
+            with self.subTest(tables=tuple(schemas)), \
+                    patch("scripts.load_gridimpact_data.run_spark") as run:
+                load_lakehouse(Client(), "workspace", {"id": "lakehouse"}, {}, schemas)
+                code = ast.parse(run.call_args.args[3])
+                targets = next(ast.literal_eval(node.value) for node in code.body
+                               if isinstance(node, ast.Assign)
+                               and isinstance(node.targets[0], ast.Name)
+                               and node.targets[0].id == "targets")
+                for table in schemas:
+                    expected = "weather" if table.startswith("weather_") or table == "observation_types" else "grid"
+                    self.assertEqual(targets[table], expected)
+                self.assertNotIn("dbo", targets.values())
+
     def test_every_generated_table_has_a_loader_schema(self):
         self.assertEqual(
             set(MASTER_SCHEMAS) | set(SERIES_SCHEMAS) | set(WEATHER_SCHEMAS),

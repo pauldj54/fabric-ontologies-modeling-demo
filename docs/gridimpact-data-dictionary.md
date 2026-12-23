@@ -27,16 +27,16 @@ weather data instead. Use source files matching the target workspace before load
 
 | CSV / Fabric table | Rows | Intended store | Columns and meaning |
 | --- | ---: | --- | --- |
-| `substations.csv` / `substations` | 6 | Lakehouse Delta | `SubstationId` (string key), `Name`, `Latitude` and `Longitude` (synthetic decimal degrees), `Owner`, `NearestWeatherStationId` (weather-station key), `LastInspectionDate` (date). |
-| `transformers.csv` / `transformers` | 10 | Lakehouse Delta | `AssetId` (string key, includes `TR-007`), `RatedKva` (integer, 250/400/630 kVA), `CommissioningDate` (date), `SubstationId` (foreign key), `Manufacturer`, `LastInspectionDate` (date). `TR-007` is rated 400 kVA and was commissioned in 1981. |
-| `points_of_delivery.csv` / `points_of_delivery` | 1,000 | Lakehouse Delta | `PodId` (string key), `TransformerId` (foreign key), `Segment` (`household` or `commercial`), `AnnualKwh` (integer kWh/year). There are 100 delivery points per transformer. |
-| `meters.csv` / `meters` | 1,000 | Lakehouse Delta | `AssetId` (string key), `PodId` (foreign key; one meter per delivery point), `Type` (`conventional` or `smart`), `CommissioningDate` (date), `Manufacturer`, `LastInspectionDate` (date). |
-| `meter_registers.csv` / `meter_registers` | 10 | Lakehouse Delta | `RegisterId` (key), `MeterId` (foreign key), `Quantity` (imported energy), `Multiplier` (1). One smart meter is sampled per transformer. |
-| `meter_reading_types.csv` / `meter_reading_types` | 2 | Lakehouse Delta | `ReadingTypeId` (`INTERVAL` or `ACCUMULATION`), `Description`, `Unit` (`kWh`). |
-| `reading_statuses.csv` / `reading_statuses` | 4 | Lakehouse Delta | `StatusId` (`M` measured, `E` estimated, `I` invalid, `N` missing), `Description`. |
-| `meter_readings.csv` / `meter_readings` | 1,760 | Lakehouse Delta | `ReadingId` (key), `RegisterId`, `ReadingTypeId`, `StatusId`, `ReadingTimestamp`, `ValueKwh`, `IntervalStart`, `IntervalEnd`. |
-| `weather_stations.csv` / `weather_stations` | 3 | Lakehouse Delta | `WeatherStationId` (string key), `Name`, `Latitude`, `Longitude`, `ElevationM` (metres), `ClimateZoneCode`, `Owner`, `LastInspectionDate` (date). |
-| `weather_forecast.csv` / `weather_forecast` | 270 | Lakehouse Delta | `ForecastId` (string key), `WeatherStationId` (foreign key), `ValidDate`, `LeadDays` (1-3), `RunDate`, `ModelName`, `ForecastMinC`, `ObservedMinC` (both °C; observed minimum is derived from hourly observations). |
+| `substations.csv` / `grid.substations` | 6 | Lakehouse Delta | `SubstationId` (string key), `Name`, `Latitude` and `Longitude` (synthetic decimal degrees), `Owner`, `NearestWeatherStationId` (weather-station key), `LastInspectionDate` (date). |
+| `transformers.csv` / `grid.transformers` | 10 | Lakehouse Delta | `AssetId` (string key, includes `TR-007`), `RatedKva` (integer, 250/400/630 kVA), `CommissioningDate` (date), `SubstationId` (foreign key), `Manufacturer`, `LastInspectionDate` (date). `TR-007` is rated 400 kVA and was commissioned in 1981. |
+| `points_of_delivery.csv` / `grid.points_of_delivery` | 1,000 | Lakehouse Delta | `PodId` (string key), `TransformerId` (foreign key), `Segment` (`household` or `commercial`), `AnnualKwh` (integer kWh/year). There are 100 delivery points per transformer. |
+| `meters.csv` / `grid.meters` | 1,000 | Lakehouse Delta | `AssetId` (string key), `PodId` (foreign key; one meter per delivery point), `Type` (`conventional` or `smart`), `CommissioningDate` (date), `Manufacturer`, `LastInspectionDate` (date). |
+| `meter_registers.csv` / `grid.meter_registers` | 10 | Lakehouse Delta | `RegisterId` (key), `MeterId` (foreign key), `Quantity` (imported energy), `Multiplier` (1). One smart meter is sampled per transformer. |
+| `meter_reading_types.csv` / `grid.meter_reading_types` | 2 | Lakehouse Delta | `ReadingTypeId` (`INTERVAL` or `ACCUMULATION`), `Description`, `Unit` (`kWh`). |
+| `reading_statuses.csv` / `grid.reading_statuses` | 4 | Lakehouse Delta | `StatusId` (`M` measured, `E` estimated, `I` invalid, `N` missing), `Description`. |
+| `meter_readings.csv` / `grid.meter_readings` | 1,760 | Lakehouse Delta | `ReadingId` (key), `RegisterId`, `ReadingTypeId`, `StatusId`, `ReadingTimestamp`, `ValueKwh`, `IntervalStart`, `IntervalEnd`. |
+| `weather_stations.csv` / `weather.weather_stations` | 3 | Lakehouse Delta | `WeatherStationId` (string key), `Name`, `Latitude`, `Longitude`, `ElevationM` (metres), `ClimateZoneCode`, `Owner`, `LastInspectionDate` (date). |
+| `weather_forecast.csv` / `weather.weather_forecast` | 270 | Lakehouse Delta | `ForecastId` (string key), `WeatherStationId` (foreign key), `ValidDate`, `LeadDays` (1-3), `RunDate`, `ModelName`, `ForecastMinC`, `ObservedMinC` (both °C; observed minimum is derived from hourly observations). |
 | `transformer_load.csv` / `transformer_load` | 28,800 | Eventhouse | `Timestamp` (UTC, 15-minute intervals), `TransformerId` (foreign key), `LoadKw` (real kW). |
 | `weather_observation.csv` / `weather_observation` | 2,160 | Eventhouse | `Timestamp` (UTC, hourly intervals), `WeatherStationId` (foreign key), `TempC` (real °C), `WindSpeedMs` (real m/s). |
 | `observation_types.csv` / `weather.observation_types` | 2 | Lakehouse Delta | `ObservationTypeId`, `Name`, and `Unit` for temperature and wind speed. |
@@ -62,7 +62,7 @@ loader refreshes the `weather_temperature` Eventhouse table from
 - `transformer_load.TransformerId` → `transformers.AssetId`
 - `weather_observation.WeatherStationId` → `weather_stations.WeatherStationId`
 - `weather_forecast.WeatherStationId` → `weather_stations.WeatherStationId`
-- Both new weather facts reference `dbo.weather_stations` and `weather.observation_types`.
+- Both new weather facts reference `weather.weather_stations` and `weather.observation_types`.
 - Each transformer has 96 quarter-hour load readings per day for 30 days; each weather station has 24 hourly readings per day for the same range.
 - Each station has one forecast per valid date and lead time (1-3 days). During the four-day cold snap in the final week, observed minima fall below -10 °C and the two-day forecast understates the cold by about 4-5 °C; `ObservedMinC` exactly matches the minimum hourly temperature for that station and day.
 - A four-day cold snap occurs during the final seven days. `TR-007` reaches about 112–118% of its rated apparent-power equivalent on three evenings; `TR-003` and `TR-009` reach about 87–95%.
@@ -92,14 +92,18 @@ forecasts for the same valid day.
 `python -m scripts.load_gridimpact_data --workspace-id <workspace-id>` discovers
 the existing Lakehouse and KQL database by name and stages the original twelve CSVs under
 `Files/gridimpact` in the Lakehouse. The ten Lakehouse tables are loaded as typed
-Delta tables in `dbo`; the series use explicit CSV mappings and KQL
+Delta tables in `grid` (eight grid/metering tables) and `weather`
+(`weather_stations`, `weather_forecast`); the series use explicit CSV mappings and KQL
 `datetime`/`string`/`real` columns. See the repository README for prerequisites
 and safe retry behavior.
 
 Run `python -m scripts.load_gridimpact_data --workspace-id <workspace-id> --weather-only`
 to stage the three new CSVs and create their tables in the `weather` schema.
 This requires a schema-enabled Lakehouse and never overwrites a different
-existing table. It leaves the `dbo` and Eventhouse tables unchanged.
+existing table. It leaves the other Lakehouse and Eventhouse tables unchanged.
+No loader mode writes to `dbo`. For existing deployments, use the
+[two-phase migration](../README.md#migrate-an-existing-dbo-deployment) rather than
+regenerating data, and rewire consumers before removing the old sources.
 
 The default dataset covers **2026-11-23 through 2026-12-22 UTC**. The four cold
 days are December 16-19, and the three stressed evenings are December 16-18,

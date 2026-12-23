@@ -35,5 +35,5 @@ table 'Points of Delivery'
 		mode: directLake
 		source
 			entityName: points_of_delivery
-			schemaName: dbo
+			schemaName: grid
 			expressionSource: 'GridAssets Lakehouse'

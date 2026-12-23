@@ -20,5 +20,5 @@ table 'Meter Reading Types'
 		mode: directLake
 		source
 			entityName: meter_reading_types
-			schemaName: dbo
+			schemaName: grid
 			expressionSource: 'GridAssets Lakehouse'

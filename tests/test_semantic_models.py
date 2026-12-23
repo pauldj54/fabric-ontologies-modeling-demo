@@ -96,9 +96,7 @@ class SemanticModelDefinitionTests(unittest.TestCase):
                     content = path.read_text(encoding="utf-8")
                     self.assertIn(f"table {table_name if ' ' not in table_name else repr(table_name)}", content)
                     self.assertRegex(content, r"(?m)^\s*mode: directLake$")
-                    schema = "weather" if table_name in {
-                        "Observation Types", "Weather Observations", "Weather Forecast Measures"
-                    } else "dbo"
+                    schema = "weather" if model_name == "WeatherConditions" else "grid"
                     self.assertRegex(content, rf"(?m)^\s*schemaName: {schema}$")
                     self.assertRegex(content, r"(?m)^\s*expressionSource:")
                     actual_columns = set(re.findall(r"(?m)^\s*sourceColumn: (\S+)\s*$", content))

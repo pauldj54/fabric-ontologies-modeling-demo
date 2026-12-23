@@ -94,5 +94,5 @@ table 'Weather Forecast'
 		mode: directLake
 		source
 			entityName: weather_forecast
-			schemaName: dbo
+			schemaName: weather
 			expressionSource: 'WeatherConditions Lakehouse'
