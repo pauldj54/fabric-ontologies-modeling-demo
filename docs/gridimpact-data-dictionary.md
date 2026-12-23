@@ -1,6 +1,6 @@
 # GridImpact synthetic data dictionary
 
-The generator in `scripts/generate_gridimpact_data.py` creates fifteen deterministic dataset CSVs and one legacy compatibility CSV for the Fabric IQ ontology showcase. It uses only Python's standard library. These are wholly synthetic records and coordinates.
+The generator in `scripts/generate_gridimpact_data.py` creates sixteen deterministic dataset CSVs and one legacy compatibility CSV for the Fabric IQ ontology showcase. It uses only Python's standard library. These are wholly synthetic records and coordinates.
 
 Run it from the repository root:
 
@@ -27,6 +27,7 @@ weather data instead. Use source files matching the target workspace before load
 
 | CSV / Fabric table | Rows | Intended store | Columns and meaning |
 | --- | ---: | --- | --- |
+| `calendar_dates.csv` / `conformed.calendar_dates` | 21,184 | Lakehouse Delta | One row per UTC calendar date; `Date`, `Year`, `Quarter`, `MonthNumber`, `Month`, `Day`, `WeekdayNumber` (Monday=1), and `Weekday`. |
 | `substations.csv` / `grid.substations` | 6 | Lakehouse Delta | `SubstationId` (string key), `Name`, `Latitude` and `Longitude` (synthetic decimal degrees), `Owner`, `NearestWeatherStationId` (weather-station key), `LastInspectionDate` (date). |
 | `transformers.csv` / `grid.transformers` | 10 | Lakehouse Delta | `AssetId` (string key, includes `TR-007`), `RatedKva` (integer, 250/400/630 kVA), `CommissioningDate` (date), `SubstationId` (foreign key), `Manufacturer`, `LastInspectionDate` (date). `TR-007` is rated 400 kVA and was commissioned in 1981. |
 | `points_of_delivery.csv` / `grid.points_of_delivery` | 1,000 | Lakehouse Delta | `PodId` (string key), `TransformerId` (foreign key), `Segment` (`household` or `commercial`), `AnnualKwh` (integer kWh/year). There are 100 delivery points per transformer. |
@@ -43,7 +44,12 @@ weather data instead. Use source files matching the target workspace before load
 | `weather_observations.csv` / `weather.weather_observations` | 1,440 | Lakehouse Delta | `ObservationId`, `WeatherStationId`, `ObservationTypeId`, `ObservationTimestamp` (UTC), and `Value`. One row per station, hour, and observation type. |
 | `weather_forecast_measures.csv` / `weather.weather_forecast_measures` | 252 | Lakehouse Delta | `ForecastMeasureId`, `WeatherStationId`, `ObservationTypeId`, `ValidDate`, `RunDate`, `LeadDays`, `Statistic`, and `ForecastValue`. One row per station, valid day, lead time, and type. |
 
-The Lakehouse tables are suitable for Delta ingestion; the two time-series CSVs map directly to Eventhouse tables. CSV headers and column names are stable and intended to be used as ingestion mappings.
+The default calendar runs from 1970-01-01 to 2027-12-31, covering the scenario's
+asset dates, observations, forecast run dates, and future valid dates. Its end
+extends through the full year after the forecast horizon; earlier scenario dates
+extend its start if needed. Generate it independently with `--calendar-only`.
+
+The Lakehouse tables are suitable for Delta ingestion; the two time-series CSVs map directly to Eventhouse tables.
 For compatibility, the generator also writes `weather_temperature.csv` and the
 loader refreshes the `weather_temperature` Eventhouse table from
 `weather_observation`, projecting only `Timestamp`, `WeatherStationId`, and
@@ -90,10 +96,10 @@ forecasts for the same valid day.
 ## Fabric loading
 
 `python -m scripts.load_gridimpact_data --workspace-id <workspace-id>` discovers
-the existing Lakehouse and KQL database by name and stages the original twelve CSVs under
-`Files/gridimpact` in the Lakehouse. The ten Lakehouse tables are loaded as typed
-Delta tables in `grid` (eight grid/metering tables) and `weather`
-(`weather_stations`, `weather_forecast`); the series use explicit CSV mappings and KQL
+the existing Lakehouse and KQL database by name and stages thirteen CSVs under
+`Files/gridimpact` in the Lakehouse. Eleven Lakehouse tables are loaded as typed
+Delta tables in `grid` (eight grid/metering tables), `weather`
+(`weather_stations`, `weather_forecast`), and `conformed` (`calendar_dates`); the series use explicit CSV mappings and KQL
 `datetime`/`string`/`real` columns. See the repository README for prerequisites
 and safe retry behavior.
 

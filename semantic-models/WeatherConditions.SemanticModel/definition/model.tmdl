@@ -8,3 +8,5 @@ ref table 'Weather Stations'
 ref table 'Observation Types'
 ref table 'Weather Observations'
 ref table 'Weather Forecast Measures'
+ref table Date
+ref table 'Run Date'

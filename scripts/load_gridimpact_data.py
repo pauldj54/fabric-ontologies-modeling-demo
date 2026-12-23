@@ -21,6 +21,10 @@ from scripts.generate_gridimpact_data import DEFAULT_OUTPUT_DIR, TABLE_FIELDS
 FABRIC_API = "https://api.fabric.microsoft.com/v1"
 SKILL_HEADER = {"x-ms-fabric-skill": "e2e-medallion-architecture"}
 MASTER_SCHEMAS = {
+    "calendar_dates": (
+        "Date DATE, Year INT, Quarter INT, MonthNumber INT, Month STRING, "
+        "Day INT, WeekdayNumber INT, Weekday STRING"
+    ),
     "substations": (
         "SubstationId STRING, Name STRING, Latitude DOUBLE, Longitude DOUBLE, "
         "Owner STRING, NearestWeatherStationId STRING, LastInspectionDate DATE"
@@ -75,6 +79,8 @@ WEATHER_SCHEMAS = {
 
 
 def table_schema(table: str) -> str:
+    if table == "calendar_dates":
+        return "conformed"
     return "weather" if table in WEATHER_SCHEMAS or table in {
         "weather_stations", "weather_forecast",
     } else "grid"
@@ -369,11 +375,26 @@ def main() -> None:
         "--weather-only", action="store_true",
         help="Create the new weather schema tables without modifying existing data.",
     )
+    group.add_argument(
+        "--calendar-only", action="store_true",
+        help="Create the shared calendar without replacing an existing different table.",
+    )
     args = parser.parse_args()
-    if (args.metering_only or args.weather_only) and args.skip_lakehouse:
-        parser.error("--metering-only and --weather-only cannot be combined with --skip-lakehouse")
+    if (args.metering_only or args.weather_only or args.calendar_only) and args.skip_lakehouse:
+        parser.error("Scoped loads cannot be combined with --skip-lakehouse")
     client = Client()
     lakehouse = discover(client, args.workspace_id, "lakehouses", args.lakehouse)
+    if args.calendar_only:
+        counts = upload_csvs(
+            client, lakehouse["properties"]["oneLakeFilesPath"], args.data_dir,
+            ("calendar_dates",),
+        )
+        load_lakehouse(
+            client, args.workspace_id, lakehouse, counts,
+            {"calendar_dates": MASTER_SCHEMAS["calendar_dates"]},
+            preserve_existing=True,
+        )
+        return
     if args.weather_only:
         counts = upload_csvs(
             client, lakehouse["properties"]["oneLakeFilesPath"], args.data_dir,

@@ -32,3 +32,9 @@ relationship 'Meter Readings to Statuses'
 	fromColumn: 'Meter Readings'.'Status ID'
 	toColumn: 'Reading Statuses'.'Status ID'
 	crossFilteringBehavior: oneDirection
+
+relationship 'Meter Readings to Date'
+	fromColumn: 'Meter Readings'.'Interval Start'
+	toColumn: Date.Date
+	crossFilteringBehavior: oneDirection
+	joinOnDateBehavior: datePartOnly

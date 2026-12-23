@@ -22,3 +22,29 @@ relationship 'Weather Forecast Measures to Observation Types'
 	fromColumn: 'Weather Forecast Measures'.'Observation Type ID'
 	toColumn: 'Observation Types'.'Observation Type ID'
 	crossFilteringBehavior: oneDirection
+
+relationship 'Weather Forecast to Valid Date'
+	fromColumn: 'Weather Forecast'.'Valid Date'
+	toColumn: Date.Date
+	crossFilteringBehavior: oneDirection
+
+relationship 'Weather Forecast to Run Date'
+	fromColumn: 'Weather Forecast'.'Run Date'
+	toColumn: 'Run Date'.Date
+	crossFilteringBehavior: oneDirection
+
+relationship 'Weather Forecast Measures to Valid Date'
+	fromColumn: 'Weather Forecast Measures'.'Valid Date'
+	toColumn: Date.Date
+	crossFilteringBehavior: oneDirection
+
+relationship 'Weather Forecast Measures to Run Date'
+	fromColumn: 'Weather Forecast Measures'.'Run Date'
+	toColumn: 'Run Date'.Date
+	crossFilteringBehavior: oneDirection
+
+relationship 'Weather Observations to Date'
+	fromColumn: 'Weather Observations'.'Observation Timestamp'
+	toColumn: Date.Date
+	crossFilteringBehavior: oneDirection
+	joinOnDateBehavior: datePartOnly

@@ -34,6 +34,7 @@ class GridImpactDataGeneratorTests(unittest.TestCase):
         self.assertEqual(
             self.row_counts,
             {
+                "calendar_dates": 21184,
                 "substations": 6,
                 "transformers": 10,
                 "points_of_delivery": 1000,
@@ -53,6 +54,26 @@ class GridImpactDataGeneratorTests(unittest.TestCase):
             },
         )
 
+    def test_calendar_covers_full_years_leap_day_and_forecast_horizon(self):
+        rows = self.read_rows("calendar_dates")
+        days = [date.fromisoformat(row["Date"]) for row in rows]
+        self.assertEqual(days[0], date(1970, 1, 1))
+        self.assertEqual(days[-1], date(2027, 12, 31))
+        self.assertTrue(all(b - a == timedelta(days=1) for a, b in zip(days, days[1:])))
+        leap_day = rows[days.index(date(2024, 2, 29))]
+        self.assertEqual((leap_day["Month"], leap_day["Weekday"]), ("February", "Thursday"))
+        with tempfile.TemporaryDirectory() as output:
+            output_dir = Path(output)
+            sentinel = output_dir / "meter_readings.csv"
+            sentinel.write_text("unchanged", encoding="utf-8")
+            counts = write_datasets(output_dir, end_date=date(2026, 12, 31), calendar_only=True)
+            self.assertEqual(set(counts), {"calendar_dates"})
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "unchanged")
+            with (output_dir / "calendar_dates.csv").open(newline="", encoding="utf-8") as file:
+                calendar = list(csv.DictReader(file))
+            self.assertEqual(calendar[-1]["Date"], "2028-12-31")
+
+    def test_load_and_weather_sampling_grains(self):
         load_rows = self.read_rows("transformer_load")
         self.assertEqual(
             {row["TransformerId"] for row in load_rows},
@@ -145,6 +166,36 @@ class GridImpactDataGeneratorTests(unittest.TestCase):
                         float(end["ValueKwh"]) - float(start["ValueKwh"]),
                         sum(float(row["ValueKwh"]) for row in daily), places=3,
                     )
+
+    def test_midnight_interval_is_counted_once_on_its_start_date(self):
+        readings = self.read_rows("meter_readings")
+        selected = [
+            row for row in readings
+            if row["RegisterId"] == "REG-MTR-0001"
+            and row["ReadingTypeId"] == "INTERVAL"
+            and row["StatusId"] in {"M", "E"}
+            and row["IntervalStart"][:10] == "2026-12-22"
+        ]
+        midnight = [row for row in selected if row["IntervalEnd"] == "2026-12-23T00:00:00Z"]
+        self.assertEqual(len(selected), 24)
+        self.assertEqual(len(midnight), 1)
+        self.assertEqual(midnight[0]["ValueKwh"], "0.303")
+        self.assertAlmostEqual(sum(float(row["ValueKwh"]) for row in selected), 8.972)
+        self.assertTrue(all(not row["IntervalStart"] for row in readings
+                            if row["ReadingTypeId"] == "ACCUMULATION"))
+
+    def test_forecast_roles_and_cold_station_day_grain(self):
+        forecasts = self.read_rows("weather_forecast")
+        valid = [row for row in forecasts if row["ValidDate"] == "2026-12-17"]
+        selected = [row for row in valid if row["RunDate"] == "2026-12-15"]
+        self.assertEqual(len(valid), 9)
+        self.assertEqual(len(selected), 3)
+        self.assertTrue(all(row["LeadDays"] == "2" for row in selected))
+        cold = {(row["WeatherStationId"], row["ValidDate"]) for row in valid
+                if float(row["ObservedMinC"]) < -10}
+        cold_lead_two = {(row["WeatherStationId"], row["ValidDate"]) for row in selected
+                         if float(row["ObservedMinC"]) < -10}
+        self.assertEqual(cold, cold_lead_two)
 
     def test_forecast_observations_match_hourly_minima_and_cold_snap_error(self):
         observations_by_day = {}

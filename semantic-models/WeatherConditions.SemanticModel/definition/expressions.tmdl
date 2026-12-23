@@ -10,3 +10,12 @@ expression 'WeatherConditions Lakehouse' =
 			)
 		in
 			Source
+
+expression 'WeatherConditions Run Date Lakehouse' =
+		let
+			Source = AzureStorage.DataLake(
+				"https://onelake.dfs.fabric.microsoft.com/" & #"Workspace ID" & "/" & #"Lakehouse ID",
+				[HierarchicalNavigation = true]
+			)
+		in
+			Source

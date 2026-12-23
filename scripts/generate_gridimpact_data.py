@@ -20,6 +20,7 @@ WEATHER_EXTENSION_TABLES = (
 )
 
 TABLE_FIELDS = {
+    "calendar_dates": ("Date", "Year", "Quarter", "MonthNumber", "Month", "Day", "WeekdayNumber", "Weekday"),
     "substations": (
         "SubstationId",
         "Name",
@@ -125,6 +126,30 @@ def _date_range(end_date: date) -> tuple[date, date]:
 
 def _timestamp(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def generate_calendar(end_date: date) -> list[dict[str, str]]:
+    """Create full UTC calendar years spanning the scenario and its forecast horizon."""
+    calendar_start = date(min(1970, (end_date - timedelta(days=32)).year), 1, 1)
+    calendar_end = date((end_date + timedelta(days=7)).year + 1, 12, 31)
+    months = ("January", "February", "March", "April", "May", "June", "July",
+              "August", "September", "October", "November", "December")
+    weekdays = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+    rows = []
+    current_date = calendar_start
+    while current_date <= calendar_end:
+        rows.append({
+            "Date": current_date.isoformat(),
+            "Year": current_date.year,
+            "Quarter": (current_date.month - 1) // 3 + 1,
+            "MonthNumber": current_date.month,
+            "Month": months[current_date.month - 1],
+            "Day": current_date.day,
+            "WeekdayNumber": current_date.isoweekday(),
+            "Weekday": weekdays[current_date.weekday()],
+        })
+        current_date += timedelta(days=1)
+    return rows
 
 
 def generate_datasets(
@@ -460,6 +485,7 @@ def generate_datasets(
                     })
 
     return {
+        "calendar_dates": generate_calendar(end_date),
         "substations": substations,
         "transformers": transformer_rows,
         "points_of_delivery": points_of_delivery,
@@ -481,12 +507,18 @@ def generate_datasets(
 def write_datasets(
     output_dir: Path, seed: int = DEFAULT_SEED, end_date: date = DEFAULT_END_DATE,
     weather_source_dir: Path | None = None, weather_only: bool = False,
+    calendar_only: bool = False,
 ) -> dict[str, int]:
-    datasets = generate_datasets(seed, end_date, weather_source_dir)
+    if weather_only and calendar_only:
+        raise ValueError("weather_only and calendar_only are mutually exclusive")
+    datasets = ({"calendar_dates": generate_calendar(end_date)} if calendar_only
+                else generate_datasets(seed, end_date, weather_source_dir))
     output_dir.mkdir(parents=True, exist_ok=True)
     row_counts: dict[str, int] = {}
     for table_name, fields in TABLE_FIELDS.items():
         if weather_only and table_name not in WEATHER_EXTENSION_TABLES:
+            continue
+        if calendar_only and table_name != "calendar_dates":
             continue
         rows = datasets[table_name]
         with (output_dir / f"{table_name}.csv").open(
@@ -496,7 +528,7 @@ def write_datasets(
             writer.writeheader()
             writer.writerows(rows)
         row_counts[table_name] = len(rows)
-    if weather_only:
+    if weather_only or calendar_only:
         return row_counts
     legacy_fields = ("Timestamp", "WeatherStationId", "TempC")
     with (output_dir / "weather_temperature.csv").open(
@@ -521,11 +553,14 @@ def main() -> None:
         "--weather-source-dir", type=Path,
         help="Use existing weather_observation.csv and weather_forecast.csv for the new weather tables.",
     )
-    parser.add_argument("--weather-only", action="store_true", help="Write only the new weather tables.")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--weather-only", action="store_true", help="Write only the new weather tables.")
+    group.add_argument("--calendar-only", action="store_true", help="Write only the shared calendar.")
     args = parser.parse_args()
 
     row_counts = write_datasets(
         args.output_dir, args.seed, args.end_date, args.weather_source_dir, args.weather_only,
+        args.calendar_only,
     )
     print(f"Wrote GridImpact CSVs to {args.output_dir.resolve()}")
     for table_name, count in row_counts.items():

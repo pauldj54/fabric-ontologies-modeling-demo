@@ -5,10 +5,14 @@ table 'Weather Forecast'
 	measure 'Forecast Minimum (°C)' = MIN('Weather Forecast'[Forecast Minimum Value (°C)])
 		formatString: 0.0 "°C"
 
-	/// Mean absolute difference between forecast and observed daily minima.
+	/// Mean absolute error per forecast row, excluding missing values; filter lead days to compare one horizon.
 	measure 'Forecast Error (°C)' = ```
 			AVERAGEX(
-				'Weather Forecast',
+				FILTER(
+					'Weather Forecast',
+					NOT ISBLANK('Weather Forecast'[Forecast Minimum Value (°C)])
+						&& NOT ISBLANK('Weather Forecast'[Observed Minimum (°C)])
+				),
 				ABS(
 					'Weather Forecast'[Forecast Minimum Value (°C)]
 						- 'Weather Forecast'[Observed Minimum (°C)]
