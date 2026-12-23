@@ -86,10 +86,21 @@ The new weather facts contain mixed units, so filter by observation type before
 interpreting values. The separate legacy forecast table retains its original
 measures and data; overlapping temperature forecasts agree with it.
 
-The definitions include the measures requested for ontology metrics. The
-forecast error is mean absolute error in Celsius. Cold Days counts distinct
-station/date pairs rather than counting the three lead-time forecast rows as
-three separate cold days.
+The four showcase measures and their **intended**, not yet verified, ontology
+hosts are:
+
+| Model / home table → intended entity | Measure | Grain, filters, unit and limits |
+| --- | --- | --- |
+| GridAssets / Transformers → `Transformer` | `Installed Capacity (kVA)` | Sum of transformer nameplate kVA in the current upstream asset context; not measured load or kW. |
+| GridAssets / Points of Delivery → `PointOfDelivery` | `Points of Delivery` | Distinct delivery-point IDs in context, in points; potential impact, not actual outages. Transformer filters propagate downstream. |
+| GridAssets / Transformers → `Transformer` | `Transformers Older Than 40 Years` | Distinct asset IDs with known commissioning dates strictly before `EDATE(TODAY(), -480)`, in transformers; today's evaluation date, not historical Date context. |
+| WeatherConditions / Weather Forecast → `WeatherForecast` | `Signed Forecast Error (°C)` | Mean of forecast minimum minus observed daily minimum per nonblank forecast row, restricted to lead 2 days and current station, valid date, run date and model filters. Positive means warmer forecast; opposing errors can cancel. A conflicting lead filter gives BLANK. |
+
+Forecast rows are at station, valid date, lead and model grain. The existing
+`Forecast Error (°C)` is instead mean **absolute** error per nonblank row;
+`Cold Days` counts distinct station/date pairs rather than the three lead-time
+rows as three separate cold days. All metric mappings and evaluation in
+ontology remain unverified until inspected in Fabric.
 
 Generation can expose DAX measures as linked ontology metrics, but model
 relationships do not automatically become bound ontology relationships. Review
@@ -283,30 +294,54 @@ groups should return BLANK; absent categories produce no row. Compare the
 included groups to their source values, and use the earlier Date-filtered
 query to check the midnight boundary. The query covers sampled registers only.
 
-In WeatherConditions, confirm that valid date 2026-12-17 and run date
-2026-12-15 select the three station forecasts at lead 2, and that selecting
-all lead times does not triple Cold Days:
+In WeatherConditions, with no other filters, check the signed metric and lead
+intersection. For both checked-in `data/generated/gridimpact/weather_forecast.csv`
+and `data/weather-workspace-source/weather_forecast.csv`, valid date
+2026-12-17 has lead-2 rows issued 2026-12-15:
+
+| Station | Forecast − observed (°C) |
+| --- | ---: |
+| WX-01 | +4.34 |
+| WX-02 | +4.32 |
+| WX-03 | +4.40 |
+| Mean of three rows | +4.353333… |
+
+For example WX-01 is −6.35 − (−10.69) = +4.34 in the generated
+source, or −0.85 − (−5.19) = +4.34 in the workspace snapshot. These are
+source calculations, not observed DAX results. Query the deployed model:
 
 ```dax
 EVALUATE
-CALCULATETABLE(
-    ROW(
-        "Forecast Rows", COUNTROWS('Weather Forecast'),
-        "Minimum Lead", MIN('Weather Forecast'[Lead Days]),
-        "Maximum Lead", MAX('Weather Forecast'[Lead Days]),
-        "Cold Station-Days", [Cold Days]
+UNION(
+    CALCULATETABLE(
+        ROW("Case", "All stations", "Signed error", [Signed Forecast Error (°C)]),
+        'Date'[Date] = DATE(2026, 12, 17),
+        'Run Date'[Date] = DATE(2026, 12, 15)
     ),
-    'Date'[Date] = DATE(2026, 12, 17),
-    'Run Date'[Date] = DATE(2026, 12, 15)
+    CALCULATETABLE(
+        ROW("Case", "WX-01", "Signed error", [Signed Forecast Error (°C)]),
+        'Date'[Date] = DATE(2026, 12, 17),
+        'Weather Stations'[Weather Station ID] = "WX-01"
+    ),
+    CALCULATETABLE(
+        ROW("Case", "Conflicting lead", "Signed error", [Signed Forecast Error (°C)]),
+        'Date'[Date] = DATE(2026, 12, 17),
+        'Weather Forecast'[Lead Days] = 1
+    )
 )
 ```
 
-The expected row count is three, with minimum and maximum lead both two.
-Compare the observations and
-forecast values against the deployed source before expecting any specific
-forecast error; the workspace weather snapshot may differ from locally generated
-data. Verify `datePartOnly` relationship behavior, calendar marking, refresh,
-and ontology generation with the additional date-role tables.
+Expected unformatted values are +4.353333…, +4.34 and BLANK respectively;
+the model's one-decimal format rounds display values. Independently compare
+source rows and run dates, including missing-value and other lead cases, because
+the deployed snapshot may differ. The earlier GridAssets query checks capacity
+and points for all assets and TR-001. For TR-007 the default source gives
+400 kVA and 100 points. As of 2026-12-22, its strict cutoff is 1986-12-22:
+three transformers qualify overall (TR-001, TR-002, TR-007), and TR-007
+qualifies. The example boundary dates above test exclusion at exactly 40;
+the measure changes with `TODAY()`. Record actual DAX and ontology results
+alongside the evaluation date and filters. Verify `datePartOnly` relationship
+behavior, calendar marking, refresh, and ontology generation with date roles.
 
 ## Validation and deployment
 

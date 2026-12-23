@@ -139,7 +139,10 @@ tables. The `Workspace ID` and `Lakehouse ID` parameters are set to the demo
 workspace and `GridImpactLakehouse` item; change them when deploying elsewhere.
 The Eventhouse series are intentionally excluded. The [ontology article draft](docs/Fabric%20IQ%20ontology%20showcase%20article%20draft.md)
 maps the proposed business questions to their measures, entities and sources;
-the ontology and cross-model workflow still require Fabric validation.
+the [deployment and source-value checks](semantic-models/README.md#post-deployment-checks)
+and [ontology spike](docs/Fabric%20IQ%20ontology%20showcase%20article%20draft.md#generation-binding-and-the-preview-spike)
+cover the four featured measures. The ontology and cross-model workflow still
+require Fabric validation.
 
 ## Agent-ready issue queue
 
