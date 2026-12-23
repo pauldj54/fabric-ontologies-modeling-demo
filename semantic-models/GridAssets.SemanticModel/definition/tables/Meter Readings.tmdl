@@ -1,7 +1,7 @@
 /// Hourly interval consumption and daily cumulative register snapshots.
 table 'Meter Readings'
 
-	/// Sum measured or estimated interval energy only; snapshots are not additive.
+	/// Sum measured and estimated interval energy for sampled meters only; invalid or missing intervals are excluded and cumulative snapshots are not additive. Date uses interval start in UTC.
 	measure 'Interval Energy (kWh)' = ```
 			CALCULATE(
 			    SUM('Meter Readings'[Value (kWh)]),

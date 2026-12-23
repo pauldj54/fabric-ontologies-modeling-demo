@@ -171,6 +171,17 @@ class SemanticModelDefinitionTests(unittest.TestCase):
         self.assertIn('[Reading Type ID] = "INTERVAL"', readings)
         self.assertIn('[Status ID] IN { "M", "E" }', readings)
 
+    def test_transformer_age_excludes_missing_dates_and_uses_strict_current_cutoff(self):
+        transformers = (
+            self.model_path("GridAssets") / "tables" / "Transformers.tmdl"
+        ).read_text(encoding="utf-8")
+        measure = transformers.split("measure 'Transformers Older Than 40 Years'", 1)[1].split(
+            "\n\tcolumn ", 1
+        )[0]
+        self.assertIn("NOT ISBLANK(Transformers[Commissioning Date])", measure)
+        self.assertIn("&& Transformers[Commissioning Date] < EDATE(TODAY(), -480)", measure)
+        self.assertIn("DISTINCTCOUNT(Transformers[Asset ID])", measure)
+
     def test_calendar_relationships_use_date_part_for_timestamps(self):
         for model, relationship in (
             ("GridAssets", "Meter Readings to Date"),
