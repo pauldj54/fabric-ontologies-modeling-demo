@@ -4,7 +4,7 @@ Synthetic topology and time-series data for the GridImpact Fabric IQ ontology
 showcase. See [the data dictionary](docs/gridimpact-data-dictionary.md) for
 schemas, units, relationships, and the planted cold-snap scenario.
 
-Generate the fifteen dataset CSVs and a legacy compatibility CSV locally
+Generate the sixteen dataset CSVs and a legacy compatibility CSV locally
 (Python 3.10+, no extra packages):
 
 ```powershell
@@ -13,7 +13,7 @@ python -m unittest discover -s tests -v
 ```
 
 After signing into Azure CLI with access to the Fabric workspace, stage the CSVs
-in OneLake, create the ten Lakehouse Delta tables through Spark, and ingest the
+in OneLake, create the eleven Lakehouse Delta tables through Spark, and ingest the
 two Eventhouse tables:
 
 ```powershell
@@ -24,11 +24,11 @@ The loader discovers existing items named `GridImpactLakehouse` and
 `GridImpactEventhouse` (the KQL database) in that workspace. Override their names
 with `--lakehouse` and `--database`. It uses your Azure CLI session; credentials
 are never written to files. Master data uses explicit Spark types: eight grid
-tables go to `grid`, and `weather_stations` and `weather_forecast` go to
-`weather`. Schemas are created if needed; no load writes to `dbo`.
+tables go to `grid`, `weather_stations` and `weather_forecast` go to
+`weather`, and the calendar goes to `conformed`. Schemas are created if needed; no load writes to `dbo`.
 The temporary Livy session is stopped after the load.
 
-Each run replaces the contents and schema of the ten named demo Lakehouse tables
+Each full run replaces the contents and schema of the eleven named demo Lakehouse tables
 and replaces the two generated Eventhouse tables after staging. It also refreshes
 the legacy `weather_temperature` table for existing consumers. **Do not use these
 names for other data:** reloading replaces their contents. An interrupted run can
@@ -53,6 +53,19 @@ python scripts\generate_gridimpact_data.py --weather-only --weather-source-dir d
 This is a small demo load, not a production ingestion pipeline. The loader does
 not create Fabric workspace ontologies, semantic models, dashboards, or
 scheduled jobs.
+
+For an existing deployment, generate and load only the shared calendar without
+replacing any existing Lakehouse or Eventhouse data:
+
+```powershell
+python scripts\generate_gridimpact_data.py --calendar-only --end-date 2026-12-22
+python -m scripts.load_gridimpact_data --workspace-id <workspace-id> --calendar-only
+```
+
+Choose an end date matching the deployed data. The scoped loader reuses an
+identical `conformed.calendar_dates` table but stops if an existing table differs;
+it never silently replaces it. Check the calendar covers the deployed dates
+before deploying the updated models. The normal full load does replace it.
 
 ## Migrate an existing dbo deployment
 

@@ -5,8 +5,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL_ROOT = ROOT / "semantic-models"
+CALENDAR_COLUMNS = {"Date", "Year", "Quarter", "MonthNumber", "Month", "Day", "WeekdayNumber", "Weekday"}
 MODEL_TABLES = {
     "GridAssets": {
+        "Date": CALENDAR_COLUMNS,
         "Substations": {
             "SubstationId", "Name", "Latitude", "Longitude", "Owner",
             "NearestWeatherStationId", "LastInspectionDate",
@@ -29,6 +31,8 @@ MODEL_TABLES = {
         },
     },
     "WeatherConditions": {
+        "Date": CALENDAR_COLUMNS,
+        "Run Date": CALENDAR_COLUMNS,
         "Weather Stations": {
             "WeatherStationId", "Name", "Latitude", "Longitude", "ElevationM",
             "ClimateZoneCode", "Owner", "LastInspectionDate",
@@ -69,6 +73,7 @@ MODEL_RELATIONSHIPS = {
         ("'Meter Readings'.'Register ID'", "'Meter Registers'.'Register ID'"),
         ("'Meter Readings'.'Reading Type ID'", "'Meter Reading Types'.'Reading Type ID'"),
         ("'Meter Readings'.'Status ID'", "'Reading Statuses'.'Status ID'"),
+        ("'Meter Readings'.'Interval Start'", "Date.Date"),
     ),
     "WeatherConditions": (
         ("'Weather Forecast'.'Weather Station ID'", "'Weather Stations'.'Weather Station ID'"),
@@ -76,6 +81,11 @@ MODEL_RELATIONSHIPS = {
         ("'Weather Observations'.'Observation Type ID'", "'Observation Types'.'Observation Type ID'"),
         ("'Weather Forecast Measures'.'Weather Station ID'", "'Weather Stations'.'Weather Station ID'"),
         ("'Weather Forecast Measures'.'Observation Type ID'", "'Observation Types'.'Observation Type ID'"),
+        ("'Weather Forecast'.'Valid Date'", "Date.Date"),
+        ("'Weather Forecast'.'Run Date'", "'Run Date'.Date"),
+        ("'Weather Forecast Measures'.'Valid Date'", "Date.Date"),
+        ("'Weather Forecast Measures'.'Run Date'", "'Run Date'.Date"),
+        ("'Weather Observations'.'Observation Timestamp'", "Date.Date"),
     ),
 }
 
@@ -96,16 +106,19 @@ class SemanticModelDefinitionTests(unittest.TestCase):
                     content = path.read_text(encoding="utf-8")
                     self.assertIn(f"table {table_name if ' ' not in table_name else repr(table_name)}", content)
                     self.assertRegex(content, r"(?m)^\s*mode: directLake$")
-                    schema = "weather" if model_name == "WeatherConditions" else "grid"
+                    schema = ("conformed" if table_name in {"Date", "Run Date"} else
+                              "weather" if model_name == "WeatherConditions" else "grid")
                     self.assertRegex(content, rf"(?m)^\s*schemaName: {schema}$")
                     self.assertRegex(content, r"(?m)^\s*expressionSource:")
                     actual_columns = set(re.findall(r"(?m)^\s*sourceColumn: (\S+)\s*$", content))
                     self.assertEqual(actual_columns, expected_columns)
 
-    def test_weather_model_references_all_tables(self):
-        content = (self.model_path("WeatherConditions") / "model.tmdl").read_text(encoding="utf-8")
-        for table_name in MODEL_TABLES["WeatherConditions"]:
-            self.assertIn(f"ref table '{table_name}'", content)
+    def test_models_reference_all_tables(self):
+        for model_name, tables in MODEL_TABLES.items():
+            content = (self.model_path(model_name) / "model.tmdl").read_text(encoding="utf-8")
+            for table_name in tables:
+                name = repr(table_name) if " " in table_name else table_name
+                self.assertIn(f"ref table {name}", content)
 
     def test_models_include_required_measures_with_format_strings(self):
         for model_name, measures in MODEL_MEASURES.items():
@@ -158,6 +171,34 @@ class SemanticModelDefinitionTests(unittest.TestCase):
         self.assertIn('[Reading Type ID] = "INTERVAL"', readings)
         self.assertIn('[Status ID] IN { "M", "E" }', readings)
 
+    def test_calendar_relationships_use_date_part_for_timestamps(self):
+        for model, relationship in (
+            ("GridAssets", "Meter Readings to Date"),
+            ("WeatherConditions", "Weather Observations to Date"),
+        ):
+            content = (self.model_path(model) / "relationships.tmdl").read_text(encoding="utf-8")
+            block = content.split(f"relationship '{relationship}'", 1)[1].split("\nrelationship ", 1)[0]
+            self.assertIn("joinOnDateBehavior: datePartOnly", block)
+        for model in MODEL_TABLES:
+            for table in ({"Date", "Run Date"} if model == "WeatherConditions" else {"Date"}):
+                content = (self.model_path(model) / "tables" / f"{table}.tmdl").read_text(encoding="utf-8")
+                self.assertIn("\tdataCategory: Time", content)
+                self.assertRegex(content, r"(?m)^\s*isKey$")
+
+    def test_run_date_role_uses_separate_onelake_expression(self):
+        definition = self.model_path("WeatherConditions")
+        role = (definition / "tables" / "Run Date.tmdl").read_text(encoding="utf-8")
+        expressions = (definition / "expressions.tmdl").read_text(encoding="utf-8")
+        self.assertIn("expressionSource: 'WeatherConditions Run Date Lakehouse'", role)
+        self.assertIn("changedProperty = Name", role)
+        self.assertIn("expression 'WeatherConditions Run Date Lakehouse'", expressions)
+        self.assertIn('entityName: calendar_dates', role)
+
+    def test_forecast_error_requires_both_observed_and_forecast_values(self):
+        content = (self.model_path("WeatherConditions") / "tables" / "Weather Forecast.tmdl").read_text(encoding="utf-8")
+        self.assertIn("NOT ISBLANK('Weather Forecast'[Forecast Minimum Value (°C)])", content)
+        self.assertIn("NOT ISBLANK('Weather Forecast'[Observed Minimum (°C)])", content)
+
     def test_relationships_use_the_expected_many_to_one_keys(self):
         for model_name, relationships in MODEL_RELATIONSHIPS.items():
             with self.subTest(model=model_name):
@@ -183,8 +224,8 @@ class SemanticModelDefinitionTests(unittest.TestCase):
             self.assertIn("IsParameterQueryRequired=true", all_tmdl)
         for eventhouse_table in ("transformer_load", "weather_observation"):
             self.assertNotRegex(all_tmdl, rf"(?m)^\s*entityName: {eventhouse_table}\s*$")
-        self.assertEqual(len(MODEL_TABLES["GridAssets"]), 8)
-        self.assertEqual(len(MODEL_TABLES["WeatherConditions"]), 5)
+        self.assertEqual(len(MODEL_TABLES["GridAssets"]), 9)
+        self.assertEqual(len(MODEL_TABLES["WeatherConditions"]), 7)
 
 
 if __name__ == "__main__":

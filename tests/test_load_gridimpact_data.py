@@ -24,7 +24,8 @@ class GridImpactLoaderTests(unittest.TestCase):
                                and isinstance(node.targets[0], ast.Name)
                                and node.targets[0].id == "targets")
                 for table in schemas:
-                    expected = "weather" if table.startswith("weather_") or table == "observation_types" else "grid"
+                    expected = ("conformed" if table == "calendar_dates" else
+                                "weather" if table.startswith("weather_") or table == "observation_types" else "grid")
                     self.assertEqual(targets[table], expected)
                 self.assertNotIn("dbo", targets.values())
 
@@ -62,6 +63,20 @@ class GridImpactLoaderTests(unittest.TestCase):
             self.assertEqual(upload.call_args.args[3], tuple(WEATHER_SCHEMAS))
             self.assertEqual(load.call_args.args[4], WEATHER_SCHEMAS)
             self.assertEqual(load.call_args.kwargs, {"target_schema": "weather", "preserve_existing": True})
+            eventhouse.assert_not_called()
+
+    def test_calendar_only_never_replaces_existing_tables(self):
+        lakehouse = {"id": "lakehouse", "properties": {"oneLakeFilesPath": "https://example"}}
+        with patch("sys.argv", ["load_gridimpact_data", "--workspace-id", "workspace", "--calendar-only"]), \
+             patch("scripts.load_gridimpact_data.Client"), \
+             patch("scripts.load_gridimpact_data.discover", return_value=lakehouse), \
+             patch("scripts.load_gridimpact_data.upload_csvs", return_value={"calendar_dates": 1}) as upload, \
+             patch("scripts.load_gridimpact_data.load_lakehouse") as load, \
+             patch("scripts.load_gridimpact_data.load_eventhouse") as eventhouse:
+            main()
+            self.assertEqual(upload.call_args.args[3], ("calendar_dates",))
+            self.assertEqual(load.call_args.args[4], {"calendar_dates": MASTER_SCHEMAS["calendar_dates"]})
+            self.assertEqual(load.call_args.kwargs, {"preserve_existing": True})
             eventhouse.assert_not_called()
 
     def test_kql_uses_query_endpoint_only_for_queries(self):
