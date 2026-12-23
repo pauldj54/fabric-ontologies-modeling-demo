@@ -35,6 +35,10 @@ in the workspace so models not represented in this folder are not missed.
 
 ## Ontology integration contract
 
+The article's [business question and source contracts](../docs/Fabric%20IQ%20ontology%20showcase%20article%20draft.md#business-questions-and-source-contracts)
+identify the measures, entities, underlying sources, and validation needed for
+each example. The ontology is a proposed integration, not a deployed artifact
+in this repository. A semantic model is not required to create an ontology.
 The semantic models deliberately do not try to define ontology-only features:
 
 - Assign `Equipment`, `Substation`, `Transformer`, `PointOfDelivery`, and
@@ -68,6 +72,14 @@ The definitions include the measures requested for ontology metrics. The
 forecast error is mean absolute error in Celsius. Cold Days counts distinct
 station/date pairs rather than counting the three lead-time forecast rows as
 three separate cold days.
+
+Generation can expose DAX measures as linked ontology metrics, but model
+relationships do not automatically become bound ontology relationships. Review
+and bind them after generation. Adding both models to an ontology does not
+create a Power BI relationship or filter between them. The documented graph
+preview does not support projecting entities bound to semantic models; a
+separately validated Lakehouse-bound projection would be needed for the graph
+example. See the article's preview limitations and validation spike.
 
 ## Date strategy
 
